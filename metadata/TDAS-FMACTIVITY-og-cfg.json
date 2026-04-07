@@ -1,0 +1,1403 @@
+{
+  "nodes": [
+    {
+      "type": "paragraph",
+      "name": "000026*REMARKS",
+      "line": 8
+    },
+    {
+      "type": "section",
+      "name": "000070",
+      "line": 30
+    },
+    {
+      "type": "section",
+      "name": "000084",
+      "line": 37
+    },
+    {
+      "type": "section",
+      "name": "000116",
+      "line": 53
+    },
+    {
+      "type": "section",
+      "name": "000196",
+      "line": 93
+    },
+    {
+      "type": "section",
+      "name": "000214",
+      "line": 102
+    },
+    {
+      "type": "section",
+      "name": "011782",
+      "line": 5886
+    },
+    {
+      "type": "section",
+      "name": "011862",
+      "line": 5926
+    },
+    {
+      "type": "section",
+      "name": "011904",
+      "line": 5947
+    },
+    {
+      "type": "section",
+      "name": "011972",
+      "line": 5981
+    },
+    {
+      "type": "section",
+      "name": "012670*Z-USERS-DECLARATIONS",
+      "line": 6330
+    },
+    {
+      "type": "paragraph",
+      "name": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "line": 6333
+    },
+    {
+      "type": "section",
+      "name": "012684",
+      "line": 6337
+    }
+  ],
+  "edges": [
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-PROCESS-INIT",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-OPEN-DB-1",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-BEGIN-TRANS",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-ABORT",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-END-TRANS",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-ABORT",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-RESTART-SKIP",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-RESTART-PROCESS-1",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-PROCESS-INIT",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-1-PROCESS",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-ABORT",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-BEGIN-TRANS",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-ABORT",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-END-TRANS",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-ABORT",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-CLOSE-DB-1",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS-EXCEPTION",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-OPEN-DB-1",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-ABORT",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS-EXCEPTION",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DISP-COMPRESS",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DISP-COMPRESS",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-RELOCK-FILE4-SKIP",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-RELOCK",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS-EXCEPTION",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-FREE",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-BEGIN-TRANS-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-RELOCK",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-BEGIN-TRANS",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS-EXCEPTION",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-ABORT-TRANS",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-END-TRANS-NO-AUDIT",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-END-TRANS-SYNC",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-CHECK-ET-EXCEPTION",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-CHECK-ET-EXCEPTION",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-CHECK-ET-EXCEPTION",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-FREE",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-END-TRANS-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-RELOCK",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-BEGIN-TRANS",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-END-TRANS",
+      "type": "goto"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS-EXCEPTION",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-CLEAR-MODIFY-FLAGS",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS-EXCEPTION",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-CLOSE-DB-1",
+      "type": "perform"
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-OPEN-DB-1",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-RESTART",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-2-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-2-LOOP",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-11-1-ELSE",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-END",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-14-1-ELSE",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "PROCESS-ACCOUNTS",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-PROCEDURE",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-END",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-14-ENDIF",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-14-2-ELSE",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-25-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "PROCESS-ACCOUNTS",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-PROCEDURE",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-25-END",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-25-END",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-END-TRANS",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-25-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-END",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-25-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-BEGIN-TRANS",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-FREE",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-END-TRANS",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-25-LOOP",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-FREE",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-END-TRANS",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-FREE",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-END-TRANS",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-PROCESS",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-RESTART-1",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS-EXCEPTION",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-7-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-7-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS-EXCEPTION",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-7-END",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-8-1-ELSE",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "TDD-TDAACTV-MOVE-ACTV2-TDB",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-3-PROCEDURE",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-7-END",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-18-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS-EXCEPTION",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-RELOCK",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-18-READ",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-RELOCK",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-18-CONT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-19-1-ELSE",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DISP-COMPRESS",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "TDD-TDAACTV-MOVE-TDB-ACTV2",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-4-PROCEDURE",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-20-END",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-21-SKIP",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-BEGIN-TRANS",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS-EXCEPTION",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS-EXCEPTION",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS-EXCEPTION",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-7-END",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-24-1-ELSE",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-27-1-ELSE",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-END-TRANS",
+      "type": "perform"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-END",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-7-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-7-LOOP",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-3-XIT",
+      "type": "goto"
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-4-XIT",
+      "type": "goto"
+    }
+  ],
+  "calls": [
+    {
+      "from": "000026*REMARKS",
+      "to": "CURRENT_DATE OF GENERALSUPPORT",
+      "line": 5892
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "XSTRCOMPRESS OF XGEN/RUNTIME/LIBRARY",
+      "line": 6312
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "CURRENT_DATE OF GENERALSUPPORT",
+      "line": 6360
+    }
+  ],
+  "performs": [
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-PROCESS-INIT",
+      "line": 5900
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-OPEN-DB-1",
+      "line": 5903
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-BEGIN-TRANS",
+      "line": 5906
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-END-TRANS",
+      "line": 5911
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-PROCESS-INIT",
+      "line": 5936
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-1-PROCESS",
+      "line": 5937
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-BEGIN-TRANS",
+      "line": 5963
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-END-TRANS",
+      "line": 5968
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-CLOSE-DB-1",
+      "line": 5972
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS-EXCEPTION",
+      "line": 6002
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-OPEN-DB-1",
+      "line": 6013
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS-EXCEPTION",
+      "line": 6020
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DISP-COMPRESS",
+      "line": 6045
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DISP-COMPRESS",
+      "line": 6115
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS-EXCEPTION",
+      "line": 6154
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-FREE",
+      "line": 6199
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-RELOCK",
+      "line": 6203
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS-EXCEPTION",
+      "line": 6210
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-FREE",
+      "line": 6258
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-RELOCK",
+      "line": 6262
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-BEGIN-TRANS",
+      "line": 6264
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS-EXCEPTION",
+      "line": 6272
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-CLEAR-MODIFY-FLAGS",
+      "line": 6278
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS-EXCEPTION",
+      "line": 6292
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-CLOSE-DB-1",
+      "line": 6302
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-OPEN-DB-1",
+      "line": 6303
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "PROCESS-ACCOUNTS",
+      "line": 6405
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-PROCEDURE",
+      "line": 6406
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "PROCESS-ACCOUNTS",
+      "line": 6484
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-PROCEDURE",
+      "line": 6485
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-END-TRANS",
+      "line": 6499
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-BEGIN-TRANS",
+      "line": 6521
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-FREE",
+      "line": 6527
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-END-TRANS",
+      "line": 6534
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-FREE",
+      "line": 6546
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-END-TRANS",
+      "line": 6550
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-FREE",
+      "line": 6582
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-END-TRANS",
+      "line": 6586
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS-EXCEPTION",
+      "line": 6625
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS-EXCEPTION",
+      "line": 6640
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "TDD-TDAACTV-MOVE-ACTV2-TDB",
+      "line": 6655
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-3-PROCEDURE",
+      "line": 6656
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS-EXCEPTION",
+      "line": 6695
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-RELOCK",
+      "line": 6702
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-RELOCK",
+      "line": 6706
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DISP-COMPRESS",
+      "line": 6733
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "TDD-TDAACTV-MOVE-TDB-ACTV2",
+      "line": 6738
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-4-PROCEDURE",
+      "line": 6739
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-BEGIN-TRANS",
+      "line": 6755
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS-EXCEPTION",
+      "line": 6765
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS-EXCEPTION",
+      "line": 6784
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS-EXCEPTION",
+      "line": 6802
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-DMS1-END-TRANS",
+      "line": 6837
+    }
+  ],
+  "gotos": [
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-ABORT",
+      "line": 5909
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-ABORT",
+      "line": 5914
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-RESTART-SKIP",
+      "line": 5916
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-RESTART-PROCESS-1",
+      "line": 5918
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-ABORT",
+      "line": 5939
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-ABORT",
+      "line": 5966
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-ABORT",
+      "line": 5971
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-ABORT",
+      "line": 6015
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-RELOCK-FILE4-SKIP",
+      "line": 6140
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-RELOCK",
+      "line": 6149
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-BEGIN-TRANS-XIT",
+      "line": 6201
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-BEGIN-TRANS",
+      "line": 6205
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-ABORT-TRANS",
+      "line": 6222
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-END-TRANS-NO-AUDIT",
+      "line": 6224
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-END-TRANS-SYNC",
+      "line": 6226
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-CHECK-ET-EXCEPTION",
+      "line": 6231
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-CHECK-ET-EXCEPTION",
+      "line": 6238
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-CHECK-ET-EXCEPTION",
+      "line": 6245
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-END-TRANS-XIT",
+      "line": 6260
+    },
+    {
+      "from": "000026*REMARKS",
+      "to": "Z-DMS1-END-TRANS",
+      "line": 6266
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-RESTART",
+      "line": 6354
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-2-XIT",
+      "line": 6372
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "line": 6382
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-2-LOOP",
+      "line": 6384
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-11-1-ELSE",
+      "line": 6389
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-END",
+      "line": 6393
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-14-1-ELSE",
+      "line": 6397
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-END",
+      "line": 6410
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "line": 6412
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "line": 6414
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-14-ENDIF",
+      "line": 6418
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-14-2-ELSE",
+      "line": 6422
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-25-XIT",
+      "line": 6473
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-25-END",
+      "line": 6489
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "line": 6491
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "line": 6493
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-25-END",
+      "line": 6495
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "line": 6504
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-25-XIT",
+      "line": 6507
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-END",
+      "line": 6509
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-25-XIT",
+      "line": 6511
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "line": 6524
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "line": 6537
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-25-LOOP",
+      "line": 6538
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "line": 6553
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "line": 6572
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "line": 6589
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-XIT",
+      "line": 6592
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-PROCESS",
+      "line": 6596
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-1-RESTART-1",
+      "line": 6598
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-7-XIT",
+      "line": 6626
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-7-XIT",
+      "line": 6636
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-7-END",
+      "line": 6646
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-8-1-ELSE",
+      "line": 6654
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-XIT",
+      "line": 6658
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-XIT",
+      "line": 6660
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-7-END",
+      "line": 6662
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-18-XIT",
+      "line": 6691
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-18-READ",
+      "line": 6703
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-18-CONT",
+      "line": 6714
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-19-1-ELSE",
+      "line": 6721
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-XIT",
+      "line": 6741
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-XIT",
+      "line": 6743
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-20-END",
+      "line": 6745
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-XIT",
+      "line": 6750
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-21-SKIP",
+      "line": 6753
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-XIT",
+      "line": 6758
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-7-END",
+      "line": 6820
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-24-1-ELSE",
+      "line": 6828
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-27-1-ELSE",
+      "line": 6834
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-XIT",
+      "line": 6844
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-END",
+      "line": 6847
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-7-XIT",
+      "line": 6849
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-7-LOOP",
+      "line": 6850
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-2-XIT",
+      "line": 6860
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-3-XIT",
+      "line": 6932
+    },
+    {
+      "from": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "Z-4-XIT",
+      "line": 7001
+    }
+  ],
+  "copybooks": [],
+  "dynamic_calls": [
+    {
+      "from": "000026*REMARKS",
+      "variable": "FOR",
+      "line": 301
+    }
+  ],
+  "entry_points": [],
+  "external_data": [],
+  "file_sharing": []
+}

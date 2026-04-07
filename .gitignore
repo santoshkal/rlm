@@ -1,0 +1,16 @@
+# Generated outputs and logs
+output*/
+logs*/
+
+# Monitor logs
+monitor*.log
+
+# Python
+__pycache__/
+*.pyc
+
+# Source files (large, not source code)
+*.c74
+
+# Virtual environment
+.venv/

@@ -1,0 +1,15 @@
+# Core RLM dependencies (from pyproject.toml)
+anthropic>=0.75.0
+google-genai>=1.56.0
+openai>=2.14.0
+portkey-ai>=2.1.0
+python-dotenv>=1.2.1
+requests>=2.32.5
+rich>=13.0.0
+
+# Pipeline-specific
+PyYAML>=6.0
+
+# Claude SDK client (optional - for claude_sdk backend)
+# Requires Claude Code CLI: npm install -g @anthropic-ai/claude-code
+claude-agent-sdk

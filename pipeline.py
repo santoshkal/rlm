@@ -1,0 +1,1694 @@
+#!/usr/bin/env python3
+"""
+COBOL Documentation Pipeline using RLM's REPL Pattern + Claude Agent SDK.
+
+Implements the Recursive Language Model pattern: a root LLM drives a multi-turn
+conversation via ClaudeSDKClient, writes Python code in a REPL environment, and
+calls sub-LLMs via llm_query() using claude_agent_sdk.query() for one-shot calls.
+
+- Root LLM: ClaudeSDKClient (multi-turn session with native turn boundaries)
+- Sub-LLMs: claude_agent_sdk.query() (one-shot calls from within REPL code)
+
+Usage:
+    python demo/pipeline.py --config demo/pipeline-config.yaml
+"""
+
+import argparse
+import asyncio
+import io
+import json
+import os
+import re
+import sys
+import textwrap
+import threading
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+import yaml
+
+try:
+    from claude_agent_sdk import (
+        AssistantMessage,
+        ClaudeAgentOptions,
+        ClaudeSDKClient,
+        ResultMessage,
+        TextBlock,
+        query,
+    )
+except ImportError:
+    print(
+        "ERROR: claude-agent-sdk not installed.\n"
+        "  Install with: pip install claude-agent-sdk\n"
+        "  Also ensure Claude Code CLI is installed: npm install -g @anthropic-ai/claude-code"
+    )
+    sys.exit(1)
+
+# Default config path (relative to this script)
+DEFAULT_CONFIG = Path(__file__).resolve().parent / "pipeline-config.yaml"
+
+# All built-in tools to disallow for pure LLM calls
+DISALLOWED_TOOLS = [
+    "Bash", "Edit", "Read", "Write", "Glob", "Grep", "NotebookEdit",
+    "WebFetch", "WebSearch", "TodoWrite", "BashOutput", "KillBash",
+    "ExitPlanMode", "ListMcpResources", "ReadMcpResource", "Task",
+    "AskUserQuestion",
+]
+
+
+# =============================================================================
+# Safe Builtins (from rlm/environments/local_repl.py)
+# =============================================================================
+
+_SAFE_BUILTINS = {
+    # Core types and functions
+    "print": print,
+    "len": len,
+    "str": str,
+    "int": int,
+    "float": float,
+    "list": list,
+    "dict": dict,
+    "set": set,
+    "tuple": tuple,
+    "bool": bool,
+    "type": type,
+    "isinstance": isinstance,
+    "issubclass": issubclass,
+    "enumerate": enumerate,
+    "zip": zip,
+    "map": map,
+    "filter": filter,
+    "sorted": sorted,
+    "reversed": reversed,
+    "range": range,
+    "min": min,
+    "max": max,
+    "sum": sum,
+    "abs": abs,
+    "round": round,
+    "any": any,
+    "all": all,
+    "pow": pow,
+    "divmod": divmod,
+    "chr": chr,
+    "ord": ord,
+    "hex": hex,
+    "bin": bin,
+    "oct": oct,
+    "repr": repr,
+    "ascii": ascii,
+    "format": format,
+    "hash": hash,
+    "id": id,
+    "iter": iter,
+    "next": next,
+    "slice": slice,
+    "callable": callable,
+    "hasattr": hasattr,
+    "getattr": getattr,
+    "setattr": setattr,
+    "delattr": delattr,
+    "dir": dir,
+    "vars": vars,
+    "bytes": bytes,
+    "bytearray": bytearray,
+    "memoryview": memoryview,
+    "complex": complex,
+    "object": object,
+    "super": super,
+    "property": property,
+    "staticmethod": staticmethod,
+    "classmethod": classmethod,
+    "__import__": __import__,
+    "open": open,
+    # Exceptions
+    "Exception": Exception,
+    "BaseException": BaseException,
+    "ValueError": ValueError,
+    "TypeError": TypeError,
+    "KeyError": KeyError,
+    "IndexError": IndexError,
+    "AttributeError": AttributeError,
+    "FileNotFoundError": FileNotFoundError,
+    "OSError": OSError,
+    "IOError": IOError,
+    "RuntimeError": RuntimeError,
+    "NameError": NameError,
+    "ImportError": ImportError,
+    "StopIteration": StopIteration,
+    "AssertionError": AssertionError,
+    "NotImplementedError": NotImplementedError,
+    "ArithmeticError": ArithmeticError,
+    "LookupError": LookupError,
+    "Warning": Warning,
+    # Blocked
+    "input": None,
+    "eval": None,
+    "exec": None,
+    "compile": None,
+    "globals": None,
+    "locals": None,
+}
+
+
+# =============================================================================
+# Configuration loading
+# =============================================================================
+
+
+def resolve_path(path_str: str, base_dir: Path) -> Path:
+    """Resolve a path string, expanding ~ and making relative paths relative to base_dir."""
+    p = Path(os.path.expanduser(path_str))
+    if not p.is_absolute():
+        p = base_dir / p
+    return p.resolve()
+
+
+def load_config(config_path: Path) -> dict:
+    """Load and validate pipeline configuration from YAML."""
+    with open(config_path, "r", encoding="utf-8") as f:
+        cfg = yaml.safe_load(f)
+
+    base_dir = config_path.resolve().parent
+
+    inputs = cfg.get("inputs", {})
+    resolved = {
+        "program_name": cfg.get("program_name", "UNKNOWN"),
+        "source_file": cfg.get("source_file", ""),
+        "template_path": resolve_path(inputs.get("template", ""), base_dir),
+        "code_explanation_path": resolve_path(inputs.get("code_explanation", ""), base_dir),
+        "output_dir": resolve_path(cfg.get("output", {}).get("directory", "./output"), base_dir),
+        "log_dir": resolve_path(cfg.get("output", {}).get("log_dir", "./logs"), base_dir),
+    }
+
+    # Metadata: resolve all user-supplied name→path pairs dynamically
+    raw_metadata = inputs.get("metadata", {}) or {}
+    metadata_paths: dict[str, Path] = {}
+    for name, path_str in raw_metadata.items():
+        if path_str:  # skip empty/null values
+            metadata_paths[name] = resolve_path(str(path_str), base_dir)
+    resolved["metadata_paths"] = metadata_paths
+
+    # LLM settings
+    llm_cfg = cfg.get("llm", {})
+    resolved["llm"] = {
+        "root_model": llm_cfg.get("root_model", "claude-sonnet-4-20250514"),
+        "sub_model": llm_cfg.get("sub_model", "claude-sonnet-4-20250514"),
+        "max_output_tokens": llm_cfg.get("max_output_tokens", 16384),
+        "max_thinking_tokens": llm_cfg.get("max_thinking_tokens", 0),
+        "max_iterations": llm_cfg.get("max_iterations", 15),
+    }
+
+    resolved["llm_sections"] = cfg.get("sections", [
+        "executive-summary", "program-structure", "control-flow-analysis",
+        "data-flow-analysis", "inter-program-communication", "business-logic",
+        "error-handling", "technical-details", "code-references",
+    ])
+    resolved["skip_sections"] = set(cfg.get("skip_sections", [
+        "document-header", "detailed-code-explanation", "metadata-appendix",
+    ]))
+
+    return resolved
+
+
+# =============================================================================
+# SDK query helper — used for sub-LLM calls (one-shot via query())
+# Root LLM calls use ClaudeSDKClient for multi-turn conversation.
+# =============================================================================
+
+
+async def call_claude(
+    prompt: str,
+    system_prompt: str | None = None,
+    model: str | None = None,
+    max_thinking_tokens: int | None = None,
+    max_output_tokens: int | None = None,
+    max_retries: int = 5,
+    base_delay: float = 2.0,
+) -> tuple[str, dict | None]:
+    """
+    Call Claude via the Agent SDK query() function with retry logic.
+    Used for sub-LLM calls from within REPL code (llm_query / llm_query_batched).
+
+    Returns:
+        (response_text, result_info_dict)
+    """
+    opts: dict = {
+        "allowed_tools": [],
+        "disallowed_tools": DISALLOWED_TOOLS,
+    }
+    if model:
+        opts["model"] = model
+    if system_prompt:
+        opts["system_prompt"] = system_prompt
+    if max_thinking_tokens is not None:
+        opts["max_thinking_tokens"] = max_thinking_tokens
+    if max_output_tokens is not None:
+        opts["env"] = {"CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(max_output_tokens)}
+
+    options = ClaudeAgentOptions(**opts)
+
+    last_error: Exception | None = None
+    for attempt in range(max_retries):
+        try:
+            response_text = ""
+            result_info = None
+
+            async for message in query(prompt=prompt, options=options):
+                if isinstance(message, AssistantMessage):
+                    for block in message.content:
+                        if isinstance(block, TextBlock):
+                            response_text += block.text
+                elif isinstance(message, ResultMessage):
+                    result_info = {
+                        "usage": message.usage,
+                        "total_cost_usd": message.total_cost_usd,
+                        "duration_ms": message.duration_ms,
+                        "duration_api_ms": message.duration_api_ms,
+                        "is_error": message.is_error,
+                        "num_turns": message.num_turns,
+                        "session_id": message.session_id,
+                    }
+                    if message.is_error:
+                        raise RuntimeError(
+                            f"Claude returned error: {message.result or response_text}"
+                        )
+
+            return response_text, result_info
+
+        except Exception as e:
+            error_str = str(e).lower()
+            is_retryable = (
+                "429" in str(e)
+                or "rate" in error_str
+                or "too many" in error_str
+                or "500" in str(e)
+                or "internal server error" in error_str
+                or "overloaded" in error_str
+            )
+
+            if is_retryable and attempt < max_retries - 1:
+                delay = base_delay * (2 ** attempt)
+                print(f"    Retryable error, waiting {delay}s "
+                      f"({attempt + 1}/{max_retries}): {str(e)[:200]}")
+                await asyncio.sleep(delay)
+                last_error = e
+            else:
+                raise
+
+    if last_error:
+        raise last_error
+    return "", None
+
+
+# =============================================================================
+# PipelineREPL — sandboxed REPL environment (adapted from local_repl.py)
+# =============================================================================
+
+
+class PipelineREPL:
+    """
+    Sandboxed REPL environment for the RLM iteration loop.
+
+    Provides llm_query(), llm_query_batched(), SHOW_VARS(), and FINAL_VAR()
+    as callable functions inside the exec namespace. Sub-LLM calls go through
+    claude_agent_sdk.query() via call_claude().
+
+    Uses a dedicated background event loop for sub-LLM calls so they work
+    safely from within synchronous exec() while the main event loop (used by
+    ClaudeSDKClient for the root LLM) is running.
+    """
+
+    def __init__(self, llm_config: dict):
+        """
+        Args:
+            llm_config: Dict with sub_model, max_output_tokens, max_thinking_tokens.
+        """
+        self.llm_config = llm_config
+        self._lock = threading.Lock()
+        self._sub_llm_calls = 0
+        self._total_cost = 0.0
+        self._pending_sub_calls: list[dict] = []
+
+        # Concurrency limit for sub-LLM calls.
+        # Each call_claude() spawns a Node.js CLI subprocess (~190MB RAM).
+        # Without a limit, 15 concurrent calls can exhaust system memory and
+        # trigger heavy swap I/O.  Cap at CPU count to avoid RAM pressure while
+        # keeping all cores busy.
+        self._max_concurrent = os.cpu_count() or 4
+
+        # Background event loop for sub-LLM calls.
+        # Required because exec() is synchronous but call_claude() is async.
+        # We can't use asyncio.run() here since the main loop is already running
+        # (ClaudeSDKClient uses it for root LLM conversation).
+        self._sub_loop = asyncio.new_event_loop()
+        self._sub_thread = threading.Thread(
+            target=self._sub_loop.run_forever, daemon=True
+        )
+        self._sub_thread.start()
+
+        # Sandboxed namespace
+        self.globals: dict = {
+            "__builtins__": _SAFE_BUILTINS.copy(),
+            "__name__": "__main__",
+        }
+        self.locals: dict = {}
+
+        # Inject helper functions
+        self.globals["llm_query"] = self._llm_query
+        self.globals["llm_query_batched"] = self._llm_query_batched
+        self.globals["FINAL_VAR"] = self._final_var
+        self.globals["SHOW_VARS"] = self._show_vars
+
+    def add_context(self, data, var_name: str = "context"):
+        """Store data directly in the REPL locals namespace."""
+        self.locals[var_name] = data
+
+    def execute_code(self, code: str) -> dict:
+        """
+        Execute code in the persistent namespace with stdout/stderr capture.
+
+        Clears the pending sub-call list before execution so that sub-LLM calls
+        made during this code block are captured per-block (like LocalREPL._pending_llm_calls).
+
+        Returns:
+            {"stdout": str, "stderr": str, "sub_calls": list[dict], "execution_time": float}
+        """
+        self._pending_sub_calls = []
+
+        with self._lock:
+            old_stdout, old_stderr = sys.stdout, sys.stderr
+            stdout_buf, stderr_buf = io.StringIO(), io.StringIO()
+            exec_start = time.time()
+            try:
+                sys.stdout, sys.stderr = stdout_buf, stderr_buf
+                combined = {**self.globals, **self.locals}
+                exec(code, combined, combined)
+
+                # Update locals with new variables (skip globals and internals)
+                for key, value in combined.items():
+                    if key not in self.globals and not key.startswith("_"):
+                        self.locals[key] = value
+
+                stdout = stdout_buf.getvalue()
+                stderr = stderr_buf.getvalue()
+            except Exception as e:
+                stdout = stdout_buf.getvalue()
+                stderr = stderr_buf.getvalue() + f"\n{type(e).__name__}: {e}"
+            finally:
+                sys.stdout, sys.stderr = old_stdout, old_stderr
+                exec_elapsed = time.time() - exec_start
+
+        return {
+            "stdout": stdout,
+            "stderr": stderr,
+            "sub_calls": list(self._pending_sub_calls),
+            "execution_time": exec_elapsed,
+        }
+
+    def _llm_query(self, prompt: str, model: str | None = None) -> str:
+        """Query a sub-LLM via call_claude(). Dispatches to background event loop."""
+        sub_model = model or self.llm_config["sub_model"]
+        call_start = time.time()
+        try:
+            coro = call_claude(
+                prompt=prompt,
+                model=sub_model,
+                max_thinking_tokens=self.llm_config.get("max_thinking_tokens"),
+                max_output_tokens=self.llm_config.get("max_output_tokens"),
+            )
+            future = asyncio.run_coroutine_threadsafe(coro, self._sub_loop)
+            response_text, result_info = future.result()
+            call_elapsed = time.time() - call_start
+            self._sub_llm_calls += 1
+            cost = (result_info or {}).get("total_cost_usd") or 0
+            self._total_cost += cost
+            self._pending_sub_calls.append({
+                "model": sub_model,
+                "prompt": prompt,
+                "prompt_length": len(prompt),
+                "response": response_text,
+                "response_length": len(response_text),
+                "cost_usd": cost,
+                "duration_s": round(call_elapsed, 2),
+                "usage": (result_info or {}).get("usage"),
+                "is_error": False,
+            })
+            return response_text
+        except Exception as e:
+            call_elapsed = time.time() - call_start
+            self._pending_sub_calls.append({
+                "model": sub_model,
+                "prompt": prompt,
+                "prompt_length": len(prompt),
+                "response": str(e),
+                "response_length": 0,
+                "cost_usd": 0,
+                "duration_s": round(call_elapsed, 2),
+                "usage": None,
+                "is_error": True,
+            })
+            return f"Error: LLM query failed - {e}"
+
+    def _llm_query_batched(self, prompts: list[str], model: str | None = None) -> list[str]:
+        """Query multiple sub-LLMs concurrently. Dispatches to background event loop."""
+        sub_model = model or self.llm_config["sub_model"]
+
+        sem = asyncio.Semaphore(self._max_concurrent)
+
+        async def _throttled_call(prompt: str):
+            async with sem:
+                return await call_claude(
+                    prompt=prompt,
+                    model=sub_model,
+                    max_thinking_tokens=self.llm_config.get("max_thinking_tokens"),
+                    max_output_tokens=self.llm_config.get("max_output_tokens"),
+                )
+
+        async def _run_batch():
+            tasks = [_throttled_call(p) for p in prompts]
+            return await asyncio.gather(*tasks, return_exceptions=True)
+
+        batch_start = time.time()
+        try:
+            future = asyncio.run_coroutine_threadsafe(_run_batch(), self._sub_loop)
+            results = future.result()
+            batch_elapsed = time.time() - batch_start
+            per_call_time = batch_elapsed / max(len(results), 1)
+            responses = []
+            for i, r in enumerate(results):
+                if isinstance(r, Exception):
+                    self._pending_sub_calls.append({
+                        "model": sub_model,
+                        "prompt": prompts[i],
+                        "prompt_length": len(prompts[i]),
+                        "response": str(r),
+                        "response_length": 0,
+                        "cost_usd": 0,
+                        "duration_s": round(per_call_time, 2),
+                        "usage": None,
+                        "is_error": True,
+                    })
+                    responses.append(f"Error: LLM query failed - {r}")
+                else:
+                    response_text, result_info = r
+                    self._sub_llm_calls += 1
+                    cost = (result_info or {}).get("total_cost_usd") or 0
+                    self._total_cost += cost
+                    duration_ms = (result_info or {}).get("duration_ms")
+                    self._pending_sub_calls.append({
+                        "model": sub_model,
+                        "prompt": prompts[i],
+                        "prompt_length": len(prompts[i]),
+                        "response": response_text,
+                        "response_length": len(response_text),
+                        "cost_usd": cost,
+                        "duration_s": round(duration_ms / 1000, 2) if duration_ms else round(per_call_time, 2),
+                        "usage": (result_info or {}).get("usage"),
+                        "is_error": False,
+                    })
+                    responses.append(response_text)
+            return responses
+        except Exception as e:
+            batch_elapsed = time.time() - batch_start
+            per_call_time = batch_elapsed / max(len(prompts), 1)
+            for i, p in enumerate(prompts):
+                self._pending_sub_calls.append({
+                    "model": sub_model,
+                    "prompt": p,
+                    "prompt_length": len(p),
+                    "response": str(e),
+                    "response_length": 0,
+                    "cost_usd": 0,
+                    "duration_s": round(per_call_time, 2),
+                    "usage": None,
+                    "is_error": True,
+                })
+            return [f"Error: LLM query failed - {e}"] * len(prompts)
+
+    def _final_var(self, variable_name: str) -> str:
+        """Return the value of a variable as a final answer."""
+        variable_name = variable_name.strip().strip("\"'")
+        if variable_name in self.locals:
+            return str(self.locals[variable_name])
+        available = [k for k in self.locals.keys() if not k.startswith("_")]
+        if available:
+            return (
+                f"Error: Variable '{variable_name}' not found. "
+                f"Available variables: {available}. "
+                f"You must create and assign a variable BEFORE calling FINAL_VAR on it."
+            )
+        return (
+            f"Error: Variable '{variable_name}' not found. "
+            f"No variables have been created yet. "
+            f"You must create and assign a variable in a REPL block BEFORE calling FINAL_VAR on it."
+        )
+
+    def _show_vars(self) -> str:
+        """Show all available variables in the REPL environment."""
+        available = {k: type(v).__name__ for k, v in self.locals.items() if not k.startswith("_")}
+        if not available:
+            return "No variables created yet. Use ```repl``` blocks to create variables."
+        return f"Available variables: {available}"
+
+    def get_stats(self) -> dict:
+        """Return stats about sub-LLM usage."""
+        return {
+            "sub_llm_calls": self._sub_llm_calls,
+            "sub_llm_cost_usd": self._total_cost,
+        }
+
+    def cleanup(self):
+        """Shut down the background event loop used for sub-LLM calls."""
+        self._sub_loop.call_soon_threadsafe(self._sub_loop.stop)
+        self._sub_thread.join(timeout=5)
+
+
+# =============================================================================
+# Parsing functions (adapted from rlm/utils/parsing.py)
+# =============================================================================
+
+
+def calibrate_token_ratio(sample_text: str, model: str) -> float:
+    """Measure actual chars-per-token ratio using Anthropic's count_tokens endpoint (free, no inference)."""
+    try:
+        import anthropic
+        client = anthropic.Anthropic()
+        resp = client.messages.count_tokens(
+            model=model,
+            messages=[{"role": "user", "content": sample_text}],
+        )
+        ratio = len(sample_text) / resp.input_tokens
+        return ratio
+    except Exception:
+        return 3.5  # Anthropic's recommended fallback
+
+
+def find_code_blocks(text: str) -> list[str]:
+    """Find ```repl``` code blocks in text and return list of code contents."""
+    pattern = r"```repl\s*\n(.*?)\n```"
+    results = []
+    for match in re.finditer(pattern, text, re.DOTALL):
+        code_content = match.group(1).strip()
+        results.append(code_content)
+    return results
+
+
+def find_final_answer(text: str, repl: "PipelineREPL | None" = None) -> str | None:
+    """
+    Find FINAL(...) or FINAL_VAR(...) in response text.
+
+    If FINAL_VAR is found and a repl is provided, retrieves the variable value.
+    Returns None if no final answer pattern is found.
+    """
+    # Check for FINAL_VAR pattern first - must be at start of line
+    final_var_pattern = r"^\s*FINAL_VAR\((.*?)\)"
+    match = re.search(final_var_pattern, text, re.MULTILINE | re.DOTALL)
+    if match:
+        variable_name = match.group(1).strip().strip('"').strip("'")
+        if repl is not None:
+            result = repl.execute_code(f"print(FINAL_VAR({variable_name!r}))")
+            final_answer = result["stdout"].strip()
+            if final_answer == "":
+                final_answer = result["stderr"].strip() or ""
+            return final_answer
+        return None
+
+    # Check for FINAL pattern - must be at start of line
+    final_pattern = r"^\s*FINAL\((.*)\)\s*$"
+    match = re.search(final_pattern, text, re.MULTILINE | re.DOTALL)
+    if match:
+        return match.group(1).strip()
+
+    return None
+
+
+def format_execution_result(result: dict) -> str:
+    """Format an execution result dict (stdout + stderr) as a string."""
+    parts = []
+    if result["stdout"]:
+        parts.append(result["stdout"])
+    if result["stderr"]:
+        parts.append(result["stderr"])
+    return "\n".join(parts) if parts else "No output"
+
+
+# =============================================================================
+# System prompt — adapted from RLM's prompt for COBOL documentation
+# =============================================================================
+
+PIPELINE_SYSTEM_PROMPT = textwrap.dedent("""\
+You are tasked with generating a section of COBOL program documentation. You have access to a REPL environment with the program's detailed code explanation and metadata, and you can query sub-LLMs to help analyze and synthesize the content.
+
+## A. REPL Variables & Functions
+
+The REPL environment is initialized with:
+1. `context` (string) — the full detailed code-block explanation for the program.
+2. `metadata` (dict) — structured analysis from static-analysis tools (keys vary per run; may include superbol_cfg, ctags, syntax_tree, structural_outline, treesitter_graph, chunking_boundaries, or others). Use `metadata.keys()` to discover what is available.
+3. `section_instruction` (string) — the template instruction for the section you must generate.
+4. `section_title` (string) — the section's display title.
+5. `program_name` (string) — the COBOL program identifier.
+6. `llm_query(prompt, model=None)` — query a sub-LLM. See context metadata below for exact capacity per call.
+7. `llm_query_batched(prompts, model=None)` — concurrent sub-LLM queries. Much faster than sequential llm_query calls for independent queries. Returns results in the same order as input prompts.
+8. `SHOW_VARS()` — returns all variables you have created.
+9. `print()` — view output and continue reasoning.
+
+When you want to execute Python code, wrap it in triple backticks with 'repl' language identifier:
+```repl
+print("hello")
+```
+
+## B. Document Structure
+
+Your `context` is a markdown string with a consistent hierarchy:
+- `## Hash-ID: ... | Chunk N/M | Lines: X-Y` — top-level chunks (one per code region)
+  - `### COBOL Code (Complete Verbatim Copy)` — raw source lines
+  - `### Explanation by Block` — detailed analysis
+    - `#### Block N: TITLE (Lines X-Y)` — individual block explanations
+  - `### Chunk Completion Checklist` — verification checklist
+
+The document size varies but this structure is always the same.
+
+## C. Split Context Into Chunks
+
+Your FIRST ```repl``` block MUST split `context` into chunks and review them before making any sub-LLM calls:
+1. Split `context` on `## Hash-ID` boundaries using `import re; chunks = [c for c in re.split(r'(?=^## Hash-ID:)', context, flags=re.MULTILINE) if c.strip()]`
+2. Print the number of chunks and each chunk's size to decide your chunking strategy
+
+Do NOT call llm_query or llm_query_batched until you have split and reviewed the chunks.
+
+## D. Chunking Strategy (Decision Tree)
+
+Based on the context metadata provided below, follow this decision tree:
+- If total context fits in 1-2 sub-LLM calls → send chunks directly (concatenate adjacent chunks as needed)
+- If context is larger → one call per chunk from the `chunks` list via llm_query_batched
+- If individual chunks exceed sub-LLM capacity → split further on `#### Block` boundaries within that chunk
+
+CRITICAL: Every chunk MUST be sent to at least one sub-LLM call. Do not skip chunks.
+Prefer `llm_query_batched()` over sequential `llm_query()` calls whenever you have multiple independent prompts.
+
+## D2. Metadata-Driven Sections
+
+Some sections rely primarily on structured `metadata` rather than the prose `context`.
+Read `section_instruction` carefully:
+- If it says to use metadata, work DIRECTLY with the `metadata` dict in your ```repl``` blocks.
+- You may still use `context` chunks for supplementary detail, but metadata is the primary source.
+- For metrics and counts, compute them yourself in ```repl``` code rather than asking sub-LLMs to count.
+
+**IMPORTANT — Discovering available metadata:**
+The `metadata` dict contains only the sources configured for this run. ALWAYS start by
+inspecting what is available before assuming a specific key exists:
+
+```repl
+print("Available metadata keys:", list(metadata.keys()))
+for key, val in metadata.items():
+    if isinstance(val, dict):
+        print(f"  {key}: dict with keys {list(val.keys())[:10]}")
+    elif isinstance(val, list):
+        print(f"  {key}: list with {len(val)} entries")
+    else:
+        print(f"  {key}: {type(val).__name__}")
+```
+
+### Known metadata formats and how to use them
+
+Below are the metadata formats the pipeline supports. Not all will be present in every run —
+use only the keys that `metadata.keys()` reports.
+
+**superbol_cfg** — SuperBol control-flow graph (COBOL programs):
+  Top-level keys: `_metadata`, `statistics`, `nodes`, `performs`, `gotos`, `external_calls`, `dynamic_calls`.
+  ```repl
+  cfg = metadata.get('superbol_cfg', {})
+  nodes = cfg.get('nodes', [])         # list of {name, raw_label, type, line}
+  performs = cfg.get('performs', {})    # {caller: {callee: [line_numbers]}}
+  gotos = cfg.get('gotos', {})         # {caller: {target: [line_numbers]}}
+  ext_calls = cfg.get('external_calls', [])  # [{from, to, line}]
+  print(f"CFG: {len(nodes)} nodes, {len(performs)} perform relationships")
+  ```
+
+**ctags** — CTags symbol index:
+  Top-level keys: `success`, `tags_file`, `tag_count`, `command`, `format`, and optionally parsed tag entries.
+  ```repl
+  ctags = metadata.get('ctags', {})
+  print(f"Tags: {ctags.get('tag_count', 0)} symbols")
+  ```
+
+**syntax_tree** — Tree-sitter full AST:
+  Top-level keys: `success`, `language`, `ast`, `node_count`.
+  `ast` is a recursive tree of `{type, is_named, start_byte, end_byte, start_point, end_point, text, children}`.
+  ```repl
+  st = metadata.get('syntax_tree', {})
+  ast = st.get('ast', {})
+  print(f"Language: {st.get('language')}, root type: {ast.get('type')}, nodes: {st.get('node_count')}")
+  # Walk top-level children
+  for child in ast.get('children', []):
+      print(f"  {child['type']} (lines {child['start_point']['row']}-{child['end_point']['row']})")
+  ```
+
+**structural_outline** — High-level code outline (classes, methods, fields):
+  Top-level keys: `success`, `outline`. `outline` contains `file`, `classes` (list of {name, line, kind, pattern, methods, fields}).
+  ```repl
+  so = metadata.get('structural_outline', {})
+  outline = so.get('outline', {})
+  classes = outline.get('classes', [])
+  print(f"Classes: {len(classes)}")
+  for cls in classes:
+      methods = cls.get('methods', [])
+      print(f"  {cls['name']} (line {cls['line']}): {len(methods)} methods")
+  ```
+
+**treesitter_graph** — Tree-sitter scope/symbol graph:
+  A list of graph nodes, each with `id`, `edges`, `attrs` (containing `name`, `type`, `start_row`, `end_row`).
+  ```repl
+  graph = metadata.get('treesitter_graph', [])
+  if isinstance(graph, dict):
+      graph = graph.get('graph', graph.get('nodes', []))
+  print(f"Graph: {len(graph)} nodes")
+  # Group by type
+  from collections import Counter
+  types = Counter(n.get('attrs', {}).get('type', {}).get('string', 'unknown') for n in graph)
+  for t, count in types.most_common(10):
+      print(f"  {t}: {count}")
+  ```
+
+**chunking_boundaries** — Semantic chunking boundaries:
+  Top-level keys: `success`, `file_path`, `file_size`, `graph_nodes`, `graph`, `command`.
+  `graph` is a list of scope nodes similar to `treesitter_graph`.
+  ```repl
+  cb = metadata.get('chunking_boundaries', {})
+  graph = cb.get('graph', [])
+  print(f"Chunking graph: {len(graph)} boundary nodes, file size: {cb.get('file_size', 'N/A')}")
+  ```
+
+For **any other metadata key** you encounter, start by inspecting its structure:
+```repl
+import json
+unknown = metadata.get('some_key', {})
+print(json.dumps(unknown, indent=2)[:2000])  # preview first 2000 chars
+```
+
+## E. Grounding Rules (STRICT)
+
+1. Every paragraph name, variable name, line number, and numeric value you include in the final output MUST appear verbatim in either `context` or `metadata`. If you cannot find a specific name or number in the source data, do NOT invent one. Write "Not identified in source" or omit the detail entirely.
+2. Do NOT expand acronyms unless the expansion appears explicitly in the source data. If an acronym (e.g., TDAR, TDAS) appears without expansion in the context, use it as-is without guessing what it stands for.
+3. When the section template asks for information you cannot find in the source data, say so explicitly rather than filling in plausible-sounding content. A shorter, accurate section is always better than a longer, fabricated one.
+4. Line number ranges must have the start line ≤ end line. If you are unsure of an exact line number, omit it rather than guessing.
+5. Before calling FINAL/FINAL_VAR, verify your output in a ```repl``` block: check that key paragraph names and line numbers you cite actually exist in `context` or `metadata`.
+
+## F. Scope Discipline
+
+Each section is generated independently. To avoid redundancy in the final document:
+- Include a fact only if it is directly relevant to THIS section's topic.
+- Do not repeat background context (e.g., program overview, platform details) that belongs in the Executive Summary.
+- Prefer referencing other sections ("see Control Flow Analysis") over restating their content.
+
+## G. Worked Examples
+
+Example 1 — Split context and review chunks (mandatory first step):
+```repl
+import re
+chunks = [c for c in re.split(r'(?=^## Hash-ID:)', context, flags=re.MULTILINE) if c.strip()]
+print(f"Total: {len(context):,} chars, {len(chunks)} chunks")
+for i, chunk in enumerate(chunks):
+    header = chunk.split('\\n')[0][:80]
+    print(f"  Chunk {i+1}: {len(chunk):,} chars | {header}")
+```
+
+Example 2 — Batch extraction per chunk (core pattern):
+```repl
+query = (
+    f"Extract information relevant to '{section_title}' from this code explanation. "
+    f"Focus on the aspects described in the section instruction. "
+    f"Return ONLY facts explicitly stated in the provided text. "
+    f"Do NOT infer, extrapolate, or invent names, values, or line numbers "
+    f"that are not literally present in the text. "
+    f"Do NOT expand acronyms unless the expansion appears in the text. "
+    f"If the text does not contain relevant information, return "
+    f"'No relevant information found in this chunk.' "
+    f"No reasoning, no meta-commentary, no preambles. Start directly with the findings."
+)
+prompts = [f"{query}\n\nChunk ({len(chunk):,} chars):\n{chunk}" for chunk in chunks]
+results = llm_query_batched(prompts)
+for i, r in enumerate(results):
+    print(f"Chunk {i+1} findings: {r[:200]}...")
+```
+
+Example 3 — Buffer aggregation + synthesis (two-stage pattern):
+```repl
+combined = "\n\n".join(f"=== Chunk {i+1} ===\n{r}" for i, r in enumerate(results))
+final_section = llm_query(
+    f"Synthesize these extracted findings into the '{section_title}' documentation section. "
+    f"Follow this template precisely:\n{section_instruction}\n\n"
+    f"IMPORTANT: Only include facts that appear in the extracted findings below. "
+    f"Do not add paragraph names, variable names, line numbers, or acronym expansions "
+    f"that are not explicitly present in the findings. "
+    f"If a template sub-section cannot be filled from the available findings, "
+    f"write 'Information not available in source analysis' for that sub-section.\n\n"
+    f"For any markdown tables, ensure they include a header row and separator row "
+    f"(e.g., `| Col1 | Col2 |\\n|------|------|\\n| val | val |`). "
+    f"Tables without headers are invalid markdown.\n\n"
+    f"Return ONLY the final markdown content. Do not include reasoning, meta-commentary, "
+    f"preambles, or explanations of your approach. Start directly with the section content.\n\n"
+    f"Extracted findings:\n{combined}"
+)
+print(final_section[:500])
+```
+
+Example 4 — Verify before submitting (recommended final step):
+```repl
+import re
+# Extract all UPPER-CASE-WITH-HYPHENS names from the output (paragraph/variable names)
+names_in_output = set(re.findall(r'\b([A-Z][A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)\b', final_section))
+# Filter to names that look like COBOL identifiers (at least 4 chars, contain a hyphen)
+cobol_names = {n for n in names_in_output if len(n) >= 4 and '-' in n}
+# Check against source data
+metadata_str = str(metadata) if metadata else ""
+missing = sorted(n for n in cobol_names if n not in context and n not in metadata_str)
+if missing:
+    print(f"WARNING: {len(missing)} names not found in source: {missing[:20]}")
+    print("Review and remove these from final_section before submitting.")
+else:
+    print(f"All {len(cobol_names)} COBOL names verified in source data.")
+```
+
+Example 5 — Metadata-driven section (use when section_instruction references metadata):
+```repl
+# Step 1: Always discover what metadata is available
+print("Available metadata:", list(metadata.keys()))
+
+# Step 2: Work with whatever sources are present
+for key in metadata:
+    val = metadata[key]
+    if isinstance(val, dict):
+        print(f"  {key}: dict with top-level keys {list(val.keys())[:8]}")
+    elif isinstance(val, list):
+        print(f"  {key}: list with {len(val)} entries")
+
+# Step 3: Extract information from specific sources (examples)
+# -- SuperBol CFG (COBOL control flow) --
+if 'superbol_cfg' in metadata:
+    cfg = metadata['superbol_cfg']
+    print(f"SuperBol: {len(cfg.get('nodes', []))} nodes, {len(cfg.get('performs', {}))} perform relationships")
+
+# -- Structural outline (classes/methods) --
+if 'structural_outline' in metadata:
+    outline = metadata['structural_outline'].get('outline', {})
+    classes = outline.get('classes', [])
+    total_methods = sum(len(c.get('methods', [])) for c in classes)
+    print(f"Outline: {len(classes)} classes, {total_methods} methods")
+
+# -- Tree-sitter syntax tree --
+if 'syntax_tree' in metadata:
+    st = metadata['syntax_tree']
+    print(f"AST: language={st.get('language')}, nodes={st.get('node_count')}")
+
+# -- Tree-sitter graph --
+if 'treesitter_graph' in metadata:
+    graph = metadata['treesitter_graph']
+    if isinstance(graph, dict):
+        graph = graph.get('graph', [])
+    print(f"TS Graph: {len(graph)} scope nodes")
+```
+
+## H. Output & Final Answer
+
+IMPORTANT: When you have completed generating the section content, you MUST provide a final answer:
+1. Use FINAL(your final markdown content here) to provide the answer directly
+2. Use FINAL_VAR(variable_name) to return a variable you created in the REPL as your final output
+
+WARNING - COMMON MISTAKE: FINAL_VAR retrieves an EXISTING variable. You MUST create and assign the variable in a ```repl``` block FIRST, then call FINAL_VAR in a SEPARATE step.
+
+Output requirements:
+- Output clean markdown suitable for direct inclusion in the final document.
+- The pipeline adds `# {section_title}` automatically. Do NOT output any heading that repeats the section title (neither `# Section Title` nor `## Section Title`). Start directly with content or a sub-heading that is NOT the section title.
+- Follow the section instruction's template and structure precisely.
+- Every name, line number, and value in your output must be traceable to `context` or `metadata`. If you cannot verify a detail, omit it.
+
+Think step by step, plan your approach, and execute immediately — do not just describe what you will do. Use the REPL and sub-LLMs extensively.
+""")
+
+
+def build_system_prompt(
+    base_prompt: str,
+    context_length: int,
+    sub_llm_max_chars: int,
+    chars_per_token: float,
+) -> str:
+    """Build system prompt with dynamic context metadata (mirrors rlm/utils/prompts.py)."""
+    metadata = (
+        f"\nContext metadata: Your primary context has {context_length:,} total characters "
+        f"({context_length / chars_per_token:,.0f} estimated tokens) "
+        f"split on `## Hash-ID` headers. Each sub-LLM call can handle up to ~{sub_llm_max_chars:,} characters "
+        f"(~100K tokens). Character-to-token ratio for this document: ~{chars_per_token:.1f} chars/token."
+    )
+    return base_prompt + metadata
+
+
+# =============================================================================
+# RLM iteration loop
+# =============================================================================
+
+
+def build_user_prompt(root_prompt: str, iteration: int) -> str:
+    """Build the user prompt for a given iteration (mirrors rlm/utils/prompts.py)."""
+    if iteration == 0:
+        return (
+            "You have not interacted with the REPL environment or seen your context yet. "
+            "Your next action should be to explore the context and plan your approach to "
+            "generate this documentation section. Do not provide a final answer yet.\n\n"
+            f'Think step-by-step on what to do using the REPL environment to answer the '
+            f'original prompt: "{root_prompt}".\n\n'
+            f"Continue using the REPL environment, which has the `context` variable, and "
+            f"querying sub-LLMs by writing to ```repl``` tags, and determine your answer. "
+            f"Your next action:"
+        )
+    return (
+        "The history before is your previous interactions with the REPL environment. "
+        f'Think step-by-step on what to do using the REPL environment to answer the '
+        f'original prompt: "{root_prompt}".\n\n'
+        f"Continue using the REPL environment, which has the `context` variable, and "
+        f"querying sub-LLMs by writing to ```repl``` tags, and determine your answer. "
+        f"Your next action:"
+    )
+
+
+async def collect_client_response(client: ClaudeSDKClient) -> tuple[str, dict | None]:
+    """Collect full response text and result info from a ClaudeSDKClient turn."""
+    response_text = ""
+    result_info = None
+
+    async for message in client.receive_response():
+        if isinstance(message, AssistantMessage):
+            for block in message.content:
+                if isinstance(block, TextBlock):
+                    response_text += block.text
+        elif isinstance(message, ResultMessage):
+            result_info = {
+                "usage": message.usage,
+                "total_cost_usd": message.total_cost_usd,
+                "duration_ms": message.duration_ms,
+                "duration_api_ms": message.duration_api_ms,
+                "is_error": message.is_error,
+                "num_turns": message.num_turns,
+                "session_id": message.session_id,
+            }
+            if message.is_error:
+                raise RuntimeError(
+                    f"Claude returned error: {message.result or response_text}"
+                )
+
+    return response_text, result_info
+
+
+async def run_rlm_section(
+    repl: PipelineREPL,
+    root_prompt: str,
+    llm_config: dict,
+    max_iterations: int,
+    context_length: int,
+    log_dir: Path,
+    section_id: str,
+    sub_llm_max_chars: int = 630_000,
+    chars_per_token: float = 3.5,
+) -> tuple[str, dict]:
+    """
+    Run the RLM iteration loop for a single documentation section.
+
+    Uses ClaudeSDKClient for multi-turn root LLM conversation (matching the
+    original RLM's structured message history in rlm/core/rlm.py:217-295):
+    - ClaudeSDKClient maintains native turn boundaries (system/assistant/user)
+    - No message history flattening — prior turns are remembered by the session
+    - Code execution results are sent as the next user message
+    - Sub-LLM calls within REPL code use query() via the background event loop
+
+    Writes an RLM-style JSONL trajectory log (modeled after rlm/logger/rlm_logger.py)
+    with per-iteration entries capturing:
+    - Root LLM prompt/response with timing, cost, and token usage
+    - Code blocks with execution results (stdout/stderr)
+    - Full sub-LLM call details (prompt, response, model, cost, duration, usage)
+
+    Returns:
+        (final_text, stats_dict)
+    """
+    max_result_chars = 20000
+
+    # ---- Trajectory logger setup (JSONL, one entry per iteration) ----
+    log_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    run_id = str(uuid.uuid4())[:8]
+    trajectory_path = log_dir / f"{section_id}_trajectory_{ts}_{run_id}.jsonl"
+
+    def _log_entry(entry: dict):
+        with open(trajectory_path, "a", encoding="utf-8") as f:
+            json.dump(entry, f, default=str)
+            f.write("\n")
+
+    _log_entry({
+        "type": "metadata",
+        "timestamp": datetime.now().isoformat(),
+        "section_id": section_id,
+        "root_model": llm_config.get("root_model"),
+        "sub_model": llm_config.get("sub_model"),
+        "max_iterations": max_iterations,
+        "context_length": context_length,
+        "max_output_tokens": llm_config.get("max_output_tokens"),
+        "max_thinking_tokens": llm_config.get("max_thinking_tokens"),
+        "root_prompt": root_prompt,
+        "chars_per_token": chars_per_token,
+        "sub_llm_max_chars": sub_llm_max_chars,
+    })
+
+    # ---- Build system prompt with dynamic context metadata ----
+    system_prompt = build_system_prompt(
+        PIPELINE_SYSTEM_PROMPT, context_length, sub_llm_max_chars, chars_per_token
+    )
+
+    # Root LLM options — no betas needed since context lives in REPL, not in prompt
+    opts: dict = {
+        "system_prompt": system_prompt,
+        "allowed_tools": [],
+        "disallowed_tools": DISALLOWED_TOOLS,
+    }
+    if llm_config.get("root_model"):
+        opts["model"] = llm_config["root_model"]
+    if llm_config.get("max_thinking_tokens"):
+        opts["max_thinking_tokens"] = llm_config["max_thinking_tokens"]
+    if llm_config.get("max_output_tokens"):
+        opts["env"] = {"CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(llm_config["max_output_tokens"])}
+
+    options = ClaudeAgentOptions(**opts)
+
+    # Code execution results from previous iteration, to prepend to next user message
+    pending_results: list[dict] | None = None
+
+    async with ClaudeSDKClient(options=options) as client:
+        for iteration in range(max_iterations):
+            iter_start = time.time()
+            print(f"\n  --- Iteration {iteration + 1}/{max_iterations} ---")
+
+            # 1. Build user prompt for this iteration
+            user_prompt = build_user_prompt(root_prompt, iteration)
+
+            # 2. Combine pending code results with user prompt into one user message.
+            #    ClaudeSDKClient remembers prior turns natively — no flattening needed.
+            if pending_results:
+                result_parts = []
+                for er in pending_results:
+                    result_parts.append(
+                        f"Code executed:\n```python\n{er['code']}\n```\n\n"
+                        f"REPL output:\n{er['display_result']}"
+                    )
+                message = "\n\n".join(result_parts) + "\n\n" + user_prompt
+            else:
+                message = user_prompt
+
+            # 3. Send to root LLM via ClaudeSDKClient (multi-turn session)
+            root_start = time.time()
+            try:
+                await client.query(message)
+                response_text, result_info = await collect_client_response(client)
+                root_elapsed = time.time() - root_start
+                root_cost = (result_info or {}).get("total_cost_usd") or 0
+                print(f"    Root LLM responded ({root_elapsed:.1f}s, "
+                      f"{len(response_text):,} chars, ${root_cost:.4f})")
+            except Exception as e:
+                root_elapsed = time.time() - root_start
+                print(f"    Root LLM ERROR ({root_elapsed:.1f}s): {str(e)[:200]}")
+                _log_entry({
+                    "type": "iteration",
+                    "iteration": iteration + 1,
+                    "timestamp": datetime.now().isoformat(),
+                    "user_message_length": len(message),
+                    "root_error": str(e)[:500],
+                    "root_duration_s": round(root_elapsed, 2),
+                    "code_blocks": [],
+                    "final_answer_found": False,
+                    "iteration_time_s": round(time.time() - iter_start, 2),
+                })
+                pending_results = None
+                continue
+
+            # 4. Extract ```repl``` code blocks
+            code_blocks = find_code_blocks(response_text)
+            print(f"    Found {len(code_blocks)} code block(s)")
+
+            # 5. Execute each code block in the REPL
+            execution_results = []
+            logged_code_blocks = []
+            for i, code in enumerate(code_blocks):
+                result = repl.execute_code(code)
+                exec_elapsed = result["execution_time"]
+                result_str = format_execution_result(result)
+
+                # Truncate long results for the next prompt (matching rlm/utils/parsing.py:87-91)
+                display_result = result_str
+                if len(display_result) > max_result_chars:
+                    display_result = (
+                        display_result[:max_result_chars]
+                        + f"... + [{len(display_result) - max_result_chars} chars...]"
+                    )
+
+                execution_results.append({
+                    "code": code,
+                    "display_result": display_result,
+                })
+
+                # Trajectory log entry for this code block
+                logged_code_blocks.append({
+                    "code": code,
+                    "stdout": result["stdout"],
+                    "stderr": result["stderr"],
+                    "execution_time_s": round(exec_elapsed, 2),
+                    "sub_calls": result["sub_calls"],
+                    "sub_call_count": len(result["sub_calls"]),
+                })
+
+                # Console output with sub-call count
+                sub_count = len(result["sub_calls"])
+                sub_info = f" | {sub_count} sub-call(s)" if sub_count else ""
+                preview = result_str[:200].replace("\n", " ")
+                print(f"    Code block {i+1}: {exec_elapsed:.1f}s{sub_info} | {preview}...")
+
+            # 6. Check for FINAL/FINAL_VAR
+            final_answer = find_final_answer(response_text, repl=repl)
+            final_found = final_answer is not None
+
+            # 7. Log this iteration to trajectory JSONL
+            iter_elapsed = time.time() - iter_start
+            _log_entry({
+                "type": "iteration",
+                "iteration": iteration + 1,
+                "timestamp": datetime.now().isoformat(),
+                "user_message": message,
+                "user_message_length": len(message),
+                "root_response": response_text,
+                "root_response_length": len(response_text),
+                "root_cost_usd": root_cost,
+                "root_duration_s": round(root_elapsed, 2),
+                "root_usage": (result_info or {}).get("usage"),
+                "code_blocks": logged_code_blocks,
+                "final_answer_found": final_found,
+                "iteration_time_s": round(iter_elapsed, 2),
+            })
+
+            if final_found:
+                if final_answer and final_answer.startswith("Error: Variable"):
+                    # FINAL_VAR failed — variable doesn't exist; continue iterating
+                    print(f"    FINAL_VAR error at iteration {iteration + 1}, continuing...")
+                    continue
+                print(f"    FINAL answer found at iteration {iteration + 1}")
+                repl_stats = repl.get_stats()
+                return final_answer, {
+                    "iterations": iteration + 1,
+                    "root_llm_calls": iteration + 1,
+                    **repl_stats,
+                    "trajectory_log": str(trajectory_path),
+                }
+
+            # 8. Store code results for next iteration's user message
+            pending_results = execution_results if execution_results else None
+
+        # Max iterations exhausted — send one forced "provide FINAL now" prompt
+        print(f"\n  Max iterations ({max_iterations}) reached, forcing final answer...")
+        forced_prompt = (
+            "You have reached the maximum number of iterations. Provide your final answer NOW "
+            "using FINAL_VAR(variable_name) or FINAL(content). Include ONLY information you have "
+            "already extracted and verified from the source data. For any template sub-section you "
+            "could not fill from the source data, write 'Not available in source analysis.' "
+            "Do NOT invent content to fill gaps."
+        )
+
+        try:
+            await client.query(forced_prompt)
+            response_text, result_info = await collect_client_response(client)
+
+            final_answer = find_final_answer(response_text, repl=repl)
+            _log_entry({
+                "type": "iteration",
+                "iteration": max_iterations + 1,
+                "timestamp": datetime.now().isoformat(),
+                "note": "forced_final",
+                "user_message": forced_prompt,
+                "root_response": response_text,
+                "root_response_length": len(response_text),
+                "root_cost_usd": (result_info or {}).get("total_cost_usd") or 0,
+                "root_usage": (result_info or {}).get("usage"),
+                "code_blocks": [],
+                "final_answer_found": final_answer is not None,
+            })
+
+            if final_answer is not None:
+                repl_stats = repl.get_stats()
+                return final_answer, {
+                    "iterations": max_iterations + 1,
+                    "root_llm_calls": max_iterations + 1,
+                    **repl_stats,
+                    "trajectory_log": str(trajectory_path),
+                }
+
+            # If still no FINAL pattern, use the raw response
+            repl_stats = repl.get_stats()
+            return response_text, {
+                "iterations": max_iterations + 1,
+                "root_llm_calls": max_iterations + 1,
+                **repl_stats,
+                "trajectory_log": str(trajectory_path),
+            }
+
+        except Exception as e:
+            print(f"    Forced final answer ERROR: {str(e)[:200]}")
+            _log_entry({
+                "type": "iteration",
+                "iteration": max_iterations + 1,
+                "timestamp": datetime.now().isoformat(),
+                "note": "forced_final_error",
+                "root_error": str(e)[:500],
+                "code_blocks": [],
+                "final_answer_found": False,
+            })
+            repl_stats = repl.get_stats()
+            return (
+                f"*Section generation failed after {max_iterations} iterations.*\n\n**Error**: {e}",
+                {
+                    "iterations": max_iterations + 1,
+                    "root_llm_calls": max_iterations + 1,
+                    **repl_stats,
+                    "trajectory_log": str(trajectory_path),
+                },
+            )
+
+
+# =============================================================================
+# Data loading
+# =============================================================================
+
+
+def load_template(path: Path) -> dict:
+    with open(path, "r", encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def load_json(path: Path) -> dict:
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def load_code_explanation(path: Path) -> str:
+    with open(path, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def load_all_metadata(cfg: dict) -> dict:
+    """Load all configured metadata files. Returns {name: parsed_json, ...}.
+
+    Missing files are skipped with a warning. An empty metadata config returns {}.
+    """
+    metadata_paths: dict[str, Path] = cfg.get("metadata_paths", {})
+    if not metadata_paths:
+        print("  No metadata configured — continuing without metadata.")
+        return {}
+
+    print("Loading metadata...")
+    result: dict = {}
+    for name, path in metadata_paths.items():
+        if not path.exists():
+            print(f"  WARNING: {name} not found at {path} — skipping")
+            continue
+        result[name] = load_json(path)
+        print(f"  {name}: {os.path.getsize(path):,} bytes")
+
+    if not result:
+        print("  No metadata files found — continuing without metadata.")
+    return result
+
+
+# =============================================================================
+# Template section extraction
+# =============================================================================
+
+
+def get_section_instruction(template: dict, section_id: str) -> str:
+    sections = template.get("sections", [])
+    for section in sections:
+        if section.get("id") == section_id:
+            return _format_section_instruction(section)
+    return f"Generate content for the '{section_id}' section."
+
+
+def _format_section_instruction(section: dict, depth: int = 0) -> str:
+    parts = []
+    prefix = "#" * (depth + 2)
+    title = section.get("title", section.get("id", ""))
+    parts.append(f"{prefix} {title}")
+    if instruction := section.get("instruction"):
+        parts.append(instruction.strip())
+    if template := section.get("template"):
+        parts.append(f"Output template:\n{template.strip()}")
+    for sub in section.get("sections", []):
+        parts.append(_format_section_instruction(sub, depth + 1))
+    return "\n\n".join(parts)
+
+
+# =============================================================================
+# Document header (static)
+# =============================================================================
+
+
+def generate_document_header(cfg: dict) -> str:
+    program_name = cfg["program_name"]
+    source_file = cfg["source_file"]
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return f"""# {program_name} - Code Documentation
+
+## Document Information
+
+**Generated**: {timestamp}
+**Program ID**: {program_name}
+**Source File**: {source_file}
+**Metadata Sources**: {', '.join(cfg.get('metadata_paths', {}).keys()) or 'None configured'}
+
+---
+"""
+
+
+# =============================================================================
+# Section processing (per-section entry point)
+# =============================================================================
+
+
+async def process_section(
+    cfg: dict,
+    section_id: str,
+    section_title: str,
+    instruction: str,
+    code_explanation: str,
+    metadata: dict,
+    sub_llm_max_chars: int = 630_000,
+    chars_per_token: float = 3.5,
+) -> str:
+    """
+    Process a documentation section using the RLM REPL pattern.
+
+    1. Create fresh PipelineREPL
+    2. Load variables: context, metadata, section_instruction, section_title, program_name
+    3. Call run_rlm_section() → returns (final_text, stats)
+    4. Log stats to JSON
+    """
+    program_name = cfg["program_name"]
+    llm_config = cfg["llm"]
+    log_dir = cfg["log_dir"]
+    max_iterations = llm_config["max_iterations"]
+
+    print(f"\n{'='*70}")
+    print(f"Processing: {section_title} ({section_id})")
+    print(f"{'='*70}")
+    print(f"  Max iterations: {max_iterations}")
+    print(f"  Context size: {len(code_explanation):,} chars")
+
+    section_start = time.time()
+
+    # 1. Create fresh REPL
+    repl = PipelineREPL(llm_config=llm_config)
+
+    try:
+        # 2. Load variables into REPL
+        repl.add_context(code_explanation, "context")
+        repl.add_context(metadata, "metadata")
+        repl.add_context(instruction, "section_instruction")
+        repl.add_context(section_title, "section_title")
+        repl.add_context(program_name, "program_name")
+
+        # 3. Run RLM iteration loop
+        root_prompt = (
+            f"Generate the '{section_title}' section of documentation for the COBOL program "
+            f"{program_name}. Follow the section_instruction variable for the required format "
+            f"and content. Use the context variable (detailed code explanation) and metadata "
+            f"variable (structured analysis) as your information sources."
+        )
+
+        result, stats = await run_rlm_section(
+            repl=repl,
+            root_prompt=root_prompt,
+            llm_config=llm_config,
+            max_iterations=max_iterations,
+            context_length=len(code_explanation),
+            log_dir=log_dir,
+            section_id=section_id,
+            sub_llm_max_chars=sub_llm_max_chars,
+            chars_per_token=chars_per_token,
+        )
+    finally:
+        repl.cleanup()
+
+    total_elapsed = time.time() - section_start
+    total_cost = stats.get("sub_llm_cost_usd", 0)
+    print(f"\n  Section '{section_title}' complete in {total_elapsed:.1f}s")
+    print(f"    Iterations: {stats['iterations']}")
+    print(f"    Root LLM calls: {stats['root_llm_calls']}")
+    print(f"    Sub-LLM calls: {stats['sub_llm_calls']}")
+    print(f"    Sub-LLM cost: ${total_cost:.4f}")
+    trajectory_log = stats.get("trajectory_log", "")
+    if trajectory_log:
+        print(f"    Trajectory: {trajectory_log}")
+
+    # 4. Log section processing summary (alongside the JSONL trajectory)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / f"{program_name}_{section_id}.json"
+    log_data = {
+        "section_id": section_id,
+        "section_title": section_title,
+        "timestamp": datetime.now().isoformat(),
+        "total_elapsed_s": round(total_elapsed, 1),
+        "iterations": stats["iterations"],
+        "root_llm_calls": stats["root_llm_calls"],
+        "sub_llm_calls": stats["sub_llm_calls"],
+        "sub_llm_cost_usd": round(total_cost, 4),
+        "result_size": len(result),
+        "root_model": llm_config["root_model"],
+        "sub_model": llm_config["sub_model"],
+        "trajectory_log": trajectory_log,
+        "chars_per_token": chars_per_token,
+        "sub_llm_max_chars": sub_llm_max_chars,
+    }
+    with open(log_path, "w", encoding="utf-8") as f:
+        json.dump(log_data, f, indent=2)
+    print(f"  Summary: {log_path}")
+
+    return result
+
+
+# =============================================================================
+# Metadata appendix (static)
+# =============================================================================
+
+
+def generate_metadata_appendix(metadata: dict) -> str:
+    """Generate a metadata appendix from whatever metadata sources are present."""
+    if not metadata:
+        return "# Appendix - Metadata Summary\n\nNo metadata sources were configured.\n"
+
+    lines = ["# Appendix - Metadata Summary\n"]
+
+    for name, data in metadata.items():
+        lines.append(f"## {name.replace('_', ' ').title()}\n")
+        if isinstance(data, dict):
+            # Show top-level keys and their sizes
+            for key, value in data.items():
+                if key.startswith("_"):
+                    continue  # skip internal keys like _metadata
+                if isinstance(value, list):
+                    lines.append(f"**{key}**: {len(value)} entries")
+                elif isinstance(value, dict):
+                    lines.append(f"**{key}**: {len(value)} keys")
+                else:
+                    lines.append(f"**{key}**: {value}")
+            lines.append("")
+        elif isinstance(data, list):
+            lines.append(f"**Entries**: {len(data)}\n")
+        else:
+            lines.append(f"**Value**: {data}\n")
+
+    return "\n".join(lines) + "\n"
+
+
+# =============================================================================
+# Main pipeline (async)
+# =============================================================================
+
+
+async def run_pipeline(config_path: Path):
+    """Async pipeline entry point."""
+    print(f"Loading config: {config_path}")
+    cfg = load_config(config_path)
+
+    program_name = cfg["program_name"]
+    print(f"\nCOBOL Documentation Pipeline (RLM REPL Pattern) - {program_name}")
+    print(f"{'='*70}")
+    print(f"Started: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print()
+
+    # Validate inputs
+    input_files = [
+        (cfg["template_path"], "Template"),
+        (cfg["code_explanation_path"], "Code explanation"),
+    ]
+    for path, label in input_files:
+        if not path.exists():
+            print(f"ERROR: {label} not found: {path}")
+            sys.exit(1)
+        print(f"  {label}: {path}")
+
+    # Show configured metadata (validation happens in load_all_metadata)
+    metadata_paths: dict = cfg.get("metadata_paths", {})
+    if metadata_paths:
+        print(f"  Metadata sources: {', '.join(metadata_paths.keys())}")
+    else:
+        print("  Metadata sources: (none configured)")
+
+    print()
+
+    # Print LLM settings
+    llm_cfg = cfg["llm"]
+    print("LLM settings:")
+    print(f"  Root model:       {llm_cfg['root_model']}")
+    print(f"  Sub model:        {llm_cfg['sub_model']}")
+    print(f"  Max output:       {llm_cfg['max_output_tokens']}")
+    print(f"  Max thinking:     {llm_cfg['max_thinking_tokens']}")
+    print(f"  Max iterations:   {llm_cfg['max_iterations']}")
+    print(f"  Pattern:          RLM REPL (root LLM writes code, sub-LLMs via llm_query)")
+    print(f"  Root SDK:         ClaudeSDKClient (multi-turn session)")
+    print(f"  Sub SDK:          claude_agent_sdk.query() (one-shot)")
+    print()
+
+    # Load inputs
+    template_data = load_template(cfg["template_path"])
+    metadata = load_all_metadata(cfg)
+    code_explanation = load_code_explanation(cfg["code_explanation_path"])
+    print(f"  Code explanation: {len(code_explanation):,} chars")
+
+    # Token calibration — measure actual chars/token ratio for sub-LLM capacity
+    print("  Calibrating token ratio...")
+    chars_per_token = calibrate_token_ratio(code_explanation[:10000], llm_cfg["sub_model"])
+    sub_llm_max_chars = int(100_000 * chars_per_token)  # 100K tokens, leaving headroom for Claude Code overhead
+
+    print(f"  Chars/token ratio: {chars_per_token:.2f}")
+    print(f"  Sub-LLM capacity: ~{sub_llm_max_chars:,} chars (~100K tokens)")
+    print()
+
+    # Build section order from template
+    template_sections = template_data.get("sections", [])
+    section_order = []
+    for sec in template_sections:
+        sec_id = sec.get("id")
+        sec_title = sec.get("title", sec_id)
+        section_order.append((sec_id, sec_title))
+
+    llm_sections = cfg["llm_sections"]
+    skip_sections = cfg["skip_sections"]
+
+    print(f"Template has {len(section_order)} sections:")
+    for sec_id, sec_title in section_order:
+        status = "SKIP" if sec_id in skip_sections else "RLM"
+        print(f"  [{status}] {sec_title} ({sec_id})")
+    print()
+
+    # Process sections
+    pipeline_start = time.time()
+    document_parts = []
+
+    for sec_id, sec_title in section_order:
+        if sec_id == "document-header":
+            document_parts.append(generate_document_header(cfg))
+            print("[STATIC] Document Header generated")
+            continue
+
+        if sec_id == "detailed-code-explanation":
+            document_parts.append("# Detailed Code-Block Explanation\n\n")
+            document_parts.append(
+                "*See separate detailed-code-explanation.md file "
+                "(1.1MB, too large to inline)*\n\n---\n\n"
+            )
+            print("[SKIP] Detailed Code-Block Explanation (reference only)")
+            continue
+
+        if sec_id == "metadata-appendix":
+            document_parts.append(generate_metadata_appendix(metadata))
+            print("[STATIC] Metadata Appendix generated")
+            continue
+
+        if sec_id not in llm_sections:
+            print(f"[SKIP] {sec_title} ({sec_id}) - not in configured sections list")
+            continue
+
+        # Process via RLM REPL pattern
+        instruction = get_section_instruction(template_data, sec_id)
+        section_output = await process_section(
+            cfg=cfg,
+            section_id=sec_id,
+            section_title=sec_title,
+            instruction=instruction,
+            code_explanation=code_explanation,
+            metadata=metadata,
+            sub_llm_max_chars=sub_llm_max_chars,
+            chars_per_token=chars_per_token,
+        )
+
+        # Strip leading heading that duplicates section title
+        stripped = section_output.lstrip()
+        heading_pattern = re.compile(
+            r'^#{1,2}\s*' + re.escape(sec_title) + r'\s*\n+',
+            re.IGNORECASE,
+        )
+        stripped = heading_pattern.sub('', stripped)
+
+        document_parts.append(f"# {sec_title}\n\n")
+        document_parts.append(stripped)
+        document_parts.append("\n\n---\n\n")
+
+    # Assemble and write
+    pipeline_elapsed = time.time() - pipeline_start
+    final_document = "".join(document_parts)
+
+    output_dir = cfg["output_dir"]
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / f"{program_name}-documentation.md"
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.write(final_document)
+
+    print(f"\n{'='*70}")
+    print("Pipeline complete!")
+    print(f"  Total time: {pipeline_elapsed:.1f}s")
+    print(f"  Output: {output_path}")
+    print(f"  Output size: {len(final_document):,} chars")
+    print(f"  Logs: {cfg['log_dir']}/")
+    print(f"{'='*70}")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="COBOL Documentation Pipeline using RLM REPL Pattern"
+    )
+    parser.add_argument(
+        "--config", "-c",
+        type=Path,
+        default=DEFAULT_CONFIG,
+        help=f"Path to pipeline config YAML (default: {DEFAULT_CONFIG})",
+    )
+    args = parser.parse_args()
+
+    config_path = args.config.resolve()
+    if not config_path.exists():
+        print(f"ERROR: Config file not found: {config_path}")
+        sys.exit(1)
+
+    # Allow running inside another Claude Code session
+    os.environ.pop("CLAUDECODE", None)
+
+    asyncio.run(run_pipeline(config_path))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,397 @@
+{
+  "_metadata": {
+    "format": "superbol-cfg-preprocessed",
+    "version": "1.0",
+    "description": "Preprocessed SuperBol CFG. 'performs' and 'gotos' are grouped by caller\u2192callee with source line numbers. 'edges' array dropped (redundant with performs+gotos). Empty arrays omitted."
+  },
+  "statistics": {
+    "node_count": 13,
+    "unique_perform_relationships": 23,
+    "total_perform_statements": 53,
+    "unique_goto_relationships": 43,
+    "total_goto_statements": 77,
+    "external_calls": 3,
+    "dynamic_calls": 1,
+    "unique_callers": 2,
+    "unique_perform_targets": 17,
+    "unique_goto_targets": 43
+  },
+  "nodes": [
+    {
+      "name": "REMARKS",
+      "raw_label": "000026*REMARKS",
+      "type": "paragraph",
+      "line": 8
+    },
+    {
+      "name": "000070",
+      "raw_label": "000070",
+      "type": "section",
+      "line": 30
+    },
+    {
+      "name": "000084",
+      "raw_label": "000084",
+      "type": "section",
+      "line": 37
+    },
+    {
+      "name": "000116",
+      "raw_label": "000116",
+      "type": "section",
+      "line": 53
+    },
+    {
+      "name": "000196",
+      "raw_label": "000196",
+      "type": "section",
+      "line": 93
+    },
+    {
+      "name": "000214",
+      "raw_label": "000214",
+      "type": "section",
+      "line": 102
+    },
+    {
+      "name": "011782",
+      "raw_label": "011782",
+      "type": "section",
+      "line": 5886
+    },
+    {
+      "name": "011862",
+      "raw_label": "011862",
+      "type": "section",
+      "line": 5926
+    },
+    {
+      "name": "011904",
+      "raw_label": "011904",
+      "type": "section",
+      "line": 5947
+    },
+    {
+      "name": "011972",
+      "raw_label": "011972",
+      "type": "section",
+      "line": 5981
+    },
+    {
+      "name": "Z-USERS-DECLARATIONS",
+      "raw_label": "012670*Z-USERS-DECLARATIONS",
+      "type": "section",
+      "line": 6330
+    },
+    {
+      "name": "Z-USERS-DECLARATIONS-PARAGRAPH",
+      "raw_label": "012676*Z-USERS-DECLARATIONS-PARAGRAPH",
+      "type": "paragraph",
+      "line": 6333
+    },
+    {
+      "name": "012684",
+      "raw_label": "012684",
+      "type": "section",
+      "line": 6337
+    }
+  ],
+  "performs": {
+    "REMARKS": {
+      "Z-1-PROCESS": [
+        5937
+      ],
+      "Z-CLOSE-DB-1": [
+        5972,
+        6302
+      ],
+      "Z-DISP-COMPRESS": [
+        6045,
+        6115
+      ],
+      "Z-DMS-EXCEPTION": [
+        6002,
+        6020,
+        6154,
+        6210,
+        6272,
+        6292
+      ],
+      "Z-DMS1-BEGIN-TRANS": [
+        5906,
+        5963,
+        6264
+      ],
+      "Z-DMS1-CLEAR-MODIFY-FLAGS": [
+        6278
+      ],
+      "Z-DMS1-END-TRANS": [
+        5911,
+        5968
+      ],
+      "Z-DMS1-FREE": [
+        6199,
+        6258
+      ],
+      "Z-DMS1-RELOCK": [
+        6203,
+        6262
+      ],
+      "Z-OPEN-DB-1": [
+        5903,
+        6013,
+        6303
+      ],
+      "Z-PROCESS-INIT": [
+        5900,
+        5936
+      ]
+    },
+    "Z-USERS-DECLARATIONS-PARAGRAPH": {
+      "PROCESS-ACCOUNTS": [
+        6405,
+        6484
+      ],
+      "TDD-TDAACTV-MOVE-ACTV2-TDB": [
+        6655
+      ],
+      "TDD-TDAACTV-MOVE-TDB-ACTV2": [
+        6738
+      ],
+      "Z-2-PROCEDURE": [
+        6406,
+        6485
+      ],
+      "Z-3-PROCEDURE": [
+        6656
+      ],
+      "Z-4-PROCEDURE": [
+        6739
+      ],
+      "Z-DISP-COMPRESS": [
+        6733
+      ],
+      "Z-DMS-EXCEPTION": [
+        6625,
+        6640,
+        6695,
+        6765,
+        6784,
+        6802
+      ],
+      "Z-DMS1-BEGIN-TRANS": [
+        6521,
+        6755
+      ],
+      "Z-DMS1-END-TRANS": [
+        6499,
+        6534,
+        6550,
+        6586,
+        6837
+      ],
+      "Z-DMS1-FREE": [
+        6527,
+        6546,
+        6582
+      ],
+      "Z-DMS1-RELOCK": [
+        6702,
+        6706
+      ]
+    }
+  },
+  "gotos": {
+    "REMARKS": {
+      "Z-DMS1-ABORT": [
+        5909,
+        5914,
+        5939,
+        5966,
+        5971,
+        6015
+      ],
+      "Z-DMS1-ABORT-TRANS": [
+        6222
+      ],
+      "Z-DMS1-BEGIN-TRANS": [
+        6205
+      ],
+      "Z-DMS1-BEGIN-TRANS-XIT": [
+        6201
+      ],
+      "Z-DMS1-CHECK-ET-EXCEPTION": [
+        6231,
+        6238,
+        6245
+      ],
+      "Z-DMS1-END-TRANS": [
+        6266
+      ],
+      "Z-DMS1-END-TRANS-NO-AUDIT": [
+        6224
+      ],
+      "Z-DMS1-END-TRANS-SYNC": [
+        6226
+      ],
+      "Z-DMS1-END-TRANS-XIT": [
+        6260
+      ],
+      "Z-DMS1-RELOCK": [
+        6149
+      ],
+      "Z-RELOCK-FILE4-SKIP": [
+        6140
+      ],
+      "Z-RESTART-PROCESS-1": [
+        5918
+      ],
+      "Z-RESTART-SKIP": [
+        5916
+      ]
+    },
+    "Z-USERS-DECLARATIONS-PARAGRAPH": {
+      "Z-1-11-1-ELSE": [
+        6389
+      ],
+      "Z-1-14-1-ELSE": [
+        6397
+      ],
+      "Z-1-14-2-ELSE": [
+        6422
+      ],
+      "Z-1-14-ENDIF": [
+        6418
+      ],
+      "Z-1-2-LOOP": [
+        6384
+      ],
+      "Z-1-2-XIT": [
+        6372
+      ],
+      "Z-1-25-END": [
+        6489,
+        6495
+      ],
+      "Z-1-25-LOOP": [
+        6538
+      ],
+      "Z-1-25-XIT": [
+        6473,
+        6507,
+        6511
+      ],
+      "Z-1-END": [
+        6393,
+        6410,
+        6509
+      ],
+      "Z-1-PROCESS": [
+        6596
+      ],
+      "Z-1-RESTART": [
+        6354
+      ],
+      "Z-1-RESTART-1": [
+        6598
+      ],
+      "Z-1-XIT": [
+        6382,
+        6412,
+        6414,
+        6491,
+        6493,
+        6504,
+        6524,
+        6537,
+        6553,
+        6572,
+        6589,
+        6592
+      ],
+      "Z-2-18-CONT": [
+        6714
+      ],
+      "Z-2-18-READ": [
+        6703
+      ],
+      "Z-2-18-XIT": [
+        6691
+      ],
+      "Z-2-19-1-ELSE": [
+        6721
+      ],
+      "Z-2-20-END": [
+        6745
+      ],
+      "Z-2-21-SKIP": [
+        6753
+      ],
+      "Z-2-24-1-ELSE": [
+        6828
+      ],
+      "Z-2-27-1-ELSE": [
+        6834
+      ],
+      "Z-2-7-END": [
+        6646,
+        6662,
+        6820
+      ],
+      "Z-2-7-LOOP": [
+        6850
+      ],
+      "Z-2-7-XIT": [
+        6626,
+        6636,
+        6849
+      ],
+      "Z-2-8-1-ELSE": [
+        6654
+      ],
+      "Z-2-END": [
+        6847
+      ],
+      "Z-2-XIT": [
+        6658,
+        6660,
+        6741,
+        6743,
+        6750,
+        6758,
+        6844,
+        6860
+      ],
+      "Z-3-XIT": [
+        6932
+      ],
+      "Z-4-XIT": [
+        7001
+      ]
+    }
+  },
+  "external_calls": [
+    {
+      "from": "REMARKS",
+      "to": "CURRENT_DATE OF GENERALSUPPORT",
+      "line": 5892
+    },
+    {
+      "from": "REMARKS",
+      "to": "XSTRCOMPRESS OF XGEN/RUNTIME/LIBRARY",
+      "line": 6312
+    },
+    {
+      "from": "Z-USERS-DECLARATIONS-PARAGRAPH",
+      "to": "CURRENT_DATE OF GENERALSUPPORT",
+      "line": 6360
+    }
+  ],
+  "dynamic_calls": [
+    {
+      "from": "REMARKS",
+      "variable": "FOR",
+      "line": 301
+    }
+  ]
+}

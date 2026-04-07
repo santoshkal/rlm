@@ -1,0 +1,75 @@
+# COBOL Documentation Pipeline Configuration
+# Usage: python demo/pipeline.py --config demo/pipeline-config.yaml
+
+# Program identifier (used in output filename and document header)
+program_name: TDAS-FMACTIVITY
+source_file: TDABLE/SOURCE/TDAS-FMACTIVITY.c74
+
+# ---------------------------------------------------------------------------
+# Input files
+# ---------------------------------------------------------------------------
+inputs:
+  # Documentation template (section instructions and output format)
+  template: ~/cobol-work/agent/languages/dotnet/template.yaml
+
+  # Pre-generated detailed code-block explanation (Step 1 output)
+  # Paths starting with ./ are relative to this config file's directory
+  code_explanation: ~/cobol-work/output-imes/docs-5p/Sequencing/SequenceManager-documentation-20-03-2026.md
+
+  # Structured metadata from static analysis tools (any name→path pairs)
+  # All entries are optional — empty or omitted metadata block is fine.
+  # Supported formats: superbol_cfg, ctags, syntax_tree, structural_outline,
+  #   treesitter_graph, chunking_boundaries, or any custom JSON.
+  metadata:
+    # Intra-file relationships (EXCELLENT): 682 semantic nodes, 339 parent→child edges
+    treesitter_graph: ~/cobol-work/output-imes/metadata-5p/treesitter-graph/graph.json
+    chunking_boundaries: ~/cobol-work/output-imes/metadata-5p/chunking_boundaries/SequenceManager.json
+    # superbol_cfg: ./metadata/TDAS-FMACTIVITY-og-cfg.json
+    # ctags: ./metadata/ctags-TDAS-FMACTIVITY-outline.json
+    # syntax_tree: ~/cobol-work/output-imes/metadata-5p/syntax_tree/SequenceManager.json
+    # structural_outline: ~/cobol-work/output-imes/metadata-5p/structural_outline/SequenceManager.json
+
+# ---------------------------------------------------------------------------
+# Output
+# ---------------------------------------------------------------------------
+output:
+  directory: ./output-23-03-csharp
+  log_dir: ./logs-23-03-csharp
+# ---------------------------------------------------------------------------
+# LLM settings (root: ClaudeSDKClient, sub: claude_agent_sdk.query())
+# ---------------------------------------------------------------------------
+llm:
+  # Root LLM (drives the REPL loop, writes code, decides chunking strategy)
+  root_model: claude-opus-4-6
+
+  # Sub-LLM (called via llm_query() from within the REPL)
+  sub_model: claude-opus-4-6
+
+  # Max output tokens per LLM call
+  max_output_tokens: 32000
+
+  # Disable thinking for faster responses (0 = off)
+  max_thinking_tokens: 0
+
+  # RLM iteration cap per section (root LLM gets this many turns to produce FINAL)
+  max_iterations: 10
+
+# ---------------------------------------------------------------------------
+# Sections to process via RLM REPL (in template order)
+# ---------------------------------------------------------------------------
+sections:
+  - executive-summary
+  - program-structure
+  - control-flow-analysis
+  - data-flow-analysis
+  - inter-program-communication
+  - business-logic
+  - error-handling
+  - technical-details
+  - code-references
+
+# Sections handled statically (no LLM needed)
+skip_sections:
+  - document-header
+  - detailed-code-explanation
+  - metadata-appendix
