@@ -19,8 +19,11 @@ inputs:
   # Structured metadata from static analysis tools (any name→path pairs)
   # All entries are optional — empty or omitted metadata block is fine.
   # Supported formats: superbol_cfg, ctags, syntax_tree, structural_outline,
-  #   treesitter_graph, chunking_boundaries, or any custom JSON.
+  #   treesitter_graph, chunking_boundaries, page_index, or any custom JSON.
   metadata:
+    # PageIndex tree (targeted retrieval — run preprocess_pageindex.py first)
+    # page_index: ~/cobol-work/output-imes/metadata-5p/page_index/SequenceManager.pageindex.json
+
     # Intra-file relationships (EXCELLENT): 682 semantic nodes, 339 parent→child edges
     treesitter_graph: ~/cobol-work/output-imes/metadata-5p/treesitter-graph/graph.json
     chunking_boundaries: ~/cobol-work/output-imes/metadata-5p/chunking_boundaries/SequenceManager.json

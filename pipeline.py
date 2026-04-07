@@ -674,13 +674,48 @@ The document size varies but this structure is always the same.
 
 ## C. Split Context Into Chunks
 
-Your FIRST ```repl``` block MUST split `context` into chunks and review them before making any sub-LLM calls:
-1. Split `context` on `## Hash-ID` boundaries using `import re; chunks = [c for c in re.split(r'(?=^## Hash-ID:)', context, flags=re.MULTILINE) if c.strip()]`
+Your FIRST ```repl``` block MUST prepare your context for analysis. Choose the appropriate
+strategy based on whether a `page_index` tree is available in `metadata`:
+
+### C1. With PageIndex tree (preferred when available)
+
+If `metadata` contains a `page_index` key, use it for targeted retrieval instead of
+brute-force splitting:
+
+```repl
+pi = metadata.get('page_index', {})
+tree = pi.get('structure', [])
+if tree:
+    print(f"PageIndex tree: {len(tree)} top-level sections")
+    def show_tree(nodes, indent=0):
+        for n in nodes:
+            summary = n.get('summary', n.get('prefix_summary', ''))[:80]
+            print(f"{'  '*indent}{n.get('node_id','?')} {n['title']} | {summary}...")
+            show_tree(n.get('nodes', []), indent+1)
+    show_tree(tree)
+```
+
+Then select only the nodes relevant to THIS section by reading their summaries, and
+extract their `text` field for sub-LLM calls. This replaces the brute-force approach.
+
+### C2. Without PageIndex (fallback)
+
+If no `page_index` is available, split `context` on `## Hash-ID` boundaries:
+1. Split using `import re; chunks = [c for c in re.split(r'(?=^## Hash-ID:)', context, flags=re.MULTILINE) if c.strip()]`
 2. Print the number of chunks and each chunk's size to decide your chunking strategy
 
-Do NOT call llm_query or llm_query_batched until you have split and reviewed the chunks.
+Do NOT call llm_query or llm_query_batched until you have reviewed the available chunks or tree.
 
 ## D. Chunking Strategy (Decision Tree)
+
+### D1. With PageIndex tree
+
+1. Read node summaries to identify sections relevant to THIS documentation section
+2. Collect `text` from relevant nodes only (skip irrelevant ones)
+3. If a relevant node has no `text`, fall back to extracting from `context` using `line_num`
+4. Send only the relevant texts to sub-LLMs via llm_query_batched
+
+### D2. Without PageIndex (fallback)
 
 Based on the context metadata provided below, follow this decision tree:
 - If total context fits in 1-2 sub-LLM calls → send chunks directly (concatenate adjacent chunks as needed)
@@ -690,7 +725,7 @@ Based on the context metadata provided below, follow this decision tree:
 CRITICAL: Every chunk MUST be sent to at least one sub-LLM call. Do not skip chunks.
 Prefer `llm_query_batched()` over sequential `llm_query()` calls whenever you have multiple independent prompts.
 
-## D2. Metadata-Driven Sections
+## D3. Metadata-Driven Sections
 
 Some sections rely primarily on structured `metadata` rather than the prose `context`.
 Read `section_instruction` carefully:
@@ -783,6 +818,30 @@ use only the keys that `metadata.keys()` reports.
   print(f"Chunking graph: {len(graph)} boundary nodes, file size: {cb.get('file_size', 'N/A')}")
   ```
 
+**page_index** — PageIndex hierarchical document tree (generated from code explanation markdown):
+  Top-level keys: `doc_name`, `structure`, optionally `doc_description`.
+  `structure` is a recursive tree of `{title, node_id, summary/prefix_summary, text, line_num, nodes[]}`.
+  Leaf nodes have `summary`, parent nodes have `prefix_summary`. `text` contains the full section content.
+  This is the PRIMARY tool for targeted retrieval — see Section C1 and D1 above.
+  ```repl
+  pi = metadata.get('page_index', {})
+  tree = pi.get('structure', [])
+  print(f"PageIndex: {pi.get('doc_name')}, {len(tree)} top-level sections")
+
+  # Flatten tree to find relevant sections by summary
+  def flatten(nodes, depth=0):
+      result = []
+      for n in nodes:
+          result.append((depth, n))
+          result.extend(flatten(n.get('nodes', []), depth+1))
+      return result
+
+  for depth, node in flatten(tree):
+      summary = node.get('summary', node.get('prefix_summary', ''))[:100]
+      has_text = 'yes' if node.get('text') else 'no'
+      print(f"{'  '*depth}[{node.get('node_id')}] {node['title']} (text={has_text}) | {summary}")
+  ```
+
 For **any other metadata key** you encounter, start by inspecting its structure:
 ```repl
 import json
@@ -807,7 +866,28 @@ Each section is generated independently. To avoid redundancy in the final docume
 
 ## G. Worked Examples
 
-Example 1 — Split context and review chunks (mandatory first step):
+Example 1a — With PageIndex tree (preferred, mandatory first step when page_index is available):
+```repl
+pi = metadata.get('page_index', {})
+tree = pi.get('structure', [])
+if tree:
+    print(f"PageIndex tree available: {len(tree)} top-level sections")
+    def flatten(nodes, depth=0):
+        result = []
+        for n in nodes:
+            result.append((depth, n))
+            result.extend(flatten(n.get('nodes', []), depth+1))
+        return result
+    all_nodes = flatten(tree)
+    print(f"Total nodes: {len(all_nodes)}")
+    for depth, node in all_nodes:
+        summary = node.get('summary', node.get('prefix_summary', ''))[:80]
+        print(f"{'  '*depth}[{node.get('node_id')}] {node['title'][:50]} | {summary}")
+else:
+    print("No PageIndex tree — falling back to Hash-ID splitting")
+```
+
+Example 1b — Without PageIndex (fallback, split context on Hash-ID boundaries):
 ```repl
 import re
 chunks = [c for c in re.split(r'(?=^## Hash-ID:)', context, flags=re.MULTILINE) if c.strip()]
@@ -817,7 +897,33 @@ for i, chunk in enumerate(chunks):
     print(f"  Chunk {i+1}: {len(chunk):,} chars | {header}")
 ```
 
-Example 2 — Batch extraction per chunk (core pattern):
+Example 2a — Targeted extraction with PageIndex (send only relevant nodes to sub-LLMs):
+```repl
+# Select nodes relevant to this section by scanning summaries
+relevant_nodes = []
+for depth, node in all_nodes:
+    summary = node.get('summary', node.get('prefix_summary', ''))
+    text = node.get('text', '')
+    if text and (section_title.lower() in summary.lower() or relevant_keyword_check(summary)):
+        relevant_nodes.append(node)
+
+print(f"Selected {len(relevant_nodes)} relevant nodes out of {len(all_nodes)}")
+
+query = (
+    f"Extract information relevant to '{section_title}' from this code explanation section. "
+    f"Focus on the aspects described in the section instruction. "
+    f"Return ONLY facts explicitly stated in the provided text. "
+    f"Do NOT infer, extrapolate, or invent names, values, or line numbers "
+    f"that are not literally present in the text. "
+    f"No reasoning, no meta-commentary, no preambles. Start directly with the findings."
+)
+prompts = [f"{query}\n\nSection '{n['title']}' ({len(n['text']):,} chars):\n{n['text']}" for n in relevant_nodes]
+results = llm_query_batched(prompts)
+for i, r in enumerate(results):
+    print(f"Node {relevant_nodes[i]['node_id']} findings: {r[:200]}...")
+```
+
+Example 2b — Batch extraction per chunk without PageIndex (fallback):
 ```repl
 query = (
     f"Extract information relevant to '{section_title}' from this code explanation. "
