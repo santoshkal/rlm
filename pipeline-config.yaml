@@ -1,9 +1,10 @@
-# COBOL Documentation Pipeline Configuration
+# Documentation Pipeline Configuration
 # Usage: python demo/pipeline.py --config demo/pipeline-config.yaml
 
-# Program identifier (used in output filename and document header)
-program_name: TDAS-FMACTIVITY
-source_file: TDABLE/SOURCE/TDAS-FMACTIVITY.c74
+# Program identifier — auto-derived from page_index when available.
+# Only needed as fallback if page_index is not configured.
+# program_name: SequenceManager
+# source_file: Sequencing/SequenceManager.cs
 
 # ---------------------------------------------------------------------------
 # Input files
@@ -22,11 +23,10 @@ inputs:
   #   treesitter_graph, chunking_boundaries, page_index, or any custom JSON.
   metadata:
     # PageIndex tree (targeted retrieval — run preprocess_pageindex.py first)
-    # page_index: ~/cobol-work/output-imes/metadata-5p/page_index/SequenceManager.pageindex.json
+    page_index: ~/cobol-work/output-imes/metadata-5p/page_index/SequenceManager.pageindex.json
 
-    # Intra-file relationships (EXCELLENT): 682 semantic nodes, 339 parent→child edges
+    # Intra-file relationships: 682 semantic nodes, 339 parent→child edges
     treesitter_graph: ~/cobol-work/output-imes/metadata-5p/treesitter-graph/graph.json
-    chunking_boundaries: ~/cobol-work/output-imes/metadata-5p/chunking_boundaries/SequenceManager.json
     # superbol_cfg: ./metadata/TDAS-FMACTIVITY-og-cfg.json
     # ctags: ./metadata/ctags-TDAS-FMACTIVITY-outline.json
     # syntax_tree: ~/cobol-work/output-imes/metadata-5p/syntax_tree/SequenceManager.json

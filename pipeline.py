@@ -1631,7 +1631,7 @@ async def run_pipeline(config_path: Path):
     cfg = load_config(config_path)
 
     program_name = cfg["program_name"]
-    print(f"\nCOBOL Documentation Pipeline (RLM REPL Pattern) - {program_name}")
+    print(f"\nDocumentation Pipeline (RLM REPL Pattern) - {program_name}")
     print(f"{'='*70}")
     print(f"Started: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print()
@@ -1672,6 +1672,21 @@ async def run_pipeline(config_path: Path):
     # Load inputs
     template_data = load_template(cfg["template_path"])
     metadata = load_all_metadata(cfg)
+
+    # Derive program_name and source_file from page_index if available
+    pi = metadata.get("page_index", {})
+    if pi.get("doc_name"):
+        raw_name = pi["doc_name"]
+        # "SequenceManager-documentation-20-03-2026" → "SequenceManager"
+        clean_name = raw_name.split("-documentation")[0].split("-doc")[0]
+        if clean_name:
+            program_name = clean_name
+            cfg["program_name"] = program_name
+            print(f"  Program name (from page_index): {program_name}")
+        if not cfg.get("source_file"):
+            cfg["source_file"] = clean_name
+            print(f"  Source file (from page_index): {clean_name}")
+
     code_explanation = load_code_explanation(cfg["code_explanation_path"])
     print(f"  Code explanation: {len(code_explanation):,} chars")
 

@@ -19,9 +19,9 @@ Requires:
 """
 
 import argparse
-import asyncio
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -34,41 +34,44 @@ PAGEINDEX_PATH = os.environ.get("PAGEINDEX_PATH", os.path.expanduser("~/PageInde
 
 
 def _import_pageindex():
-    """Import PageIndex structural functions, avoiding the top-level __init__ which pulls pymupdf."""
+    """Import PageIndex structural functions, bypassing __init__.py to avoid heavy deps."""
     if not Path(PAGEINDEX_PATH).exists():
         print(f"ERROR: PageIndex not found at {PAGEINDEX_PATH}")
         print("  Set PAGEINDEX_PATH env var or clone PageIndex to ~/PageIndex")
         sys.exit(1)
 
-    sys.path.insert(0, PAGEINDEX_PATH)
+    import importlib.util
+    from unittest.mock import MagicMock
 
-    # Import the markdown module directly to avoid pymupdf via __init__.py
-    from pageindex.page_index_md import (
-        extract_nodes_from_markdown,
-        extract_node_text_content,
-        update_node_list_with_text_token_count,
-        tree_thinning_for_index,
-        build_tree_from_nodes,
-        clean_tree_for_output,
-    )
-    from pageindex.utils import (
-        write_node_id,
-        format_structure,
-        structure_to_list,
-        create_clean_structure_for_description,
-    )
+    # Stub out heavy deps that utils.py imports at top level but we don't need
+    for mod_name in ("tiktoken", "pymupdf", "PyPDF2", "openai"):
+        if mod_name not in sys.modules:
+            sys.modules[mod_name] = MagicMock()
+
+    def _load_module(name: str, filepath: str):
+        spec = importlib.util.spec_from_file_location(name, filepath)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    pkg_dir = Path(PAGEINDEX_PATH) / "pageindex"
+
+    # Load utils first (page_index_md does `from utils import *` as fallback)
+    utils_mod = _load_module("utils", str(pkg_dir / "utils.py"))
+    md_mod = _load_module("pageindex_md", str(pkg_dir / "page_index_md.py"))
 
     return {
-        "extract_nodes_from_markdown": extract_nodes_from_markdown,
-        "extract_node_text_content": extract_node_text_content,
-        "update_node_list_with_text_token_count": update_node_list_with_text_token_count,
-        "tree_thinning_for_index": tree_thinning_for_index,
-        "build_tree_from_nodes": build_tree_from_nodes,
-        "clean_tree_for_output": clean_tree_for_output,
-        "write_node_id": write_node_id,
-        "format_structure": format_structure,
-        "structure_to_list": structure_to_list,
-        "create_clean_structure_for_description": create_clean_structure_for_description,
+        "extract_nodes_from_markdown": md_mod.extract_nodes_from_markdown,
+        "extract_node_text_content": md_mod.extract_node_text_content,
+        "update_node_list_with_text_token_count": md_mod.update_node_list_with_text_token_count,
+        "tree_thinning_for_index": md_mod.tree_thinning_for_index,
+        "build_tree_from_nodes": md_mod.build_tree_from_nodes,
+        "clean_tree_for_output": md_mod.clean_tree_for_output,
+        "write_node_id": utils_mod.write_node_id,
+        "format_structure": utils_mod.format_structure,
+        "structure_to_list": utils_mod.structure_to_list,
+        "create_clean_structure_for_description": utils_mod.create_clean_structure_for_description,
     }
 
 
@@ -92,52 +95,42 @@ DOC_DESCRIPTION_PROMPT = (
 )
 
 
-async def _call_claude(prompt: str, model: str) -> str:
-    """One-shot Claude call via claude_agent_sdk.query()."""
-    from claude_agent_sdk import query, ClaudeAgentOptions
-
-    opts = ClaudeAgentOptions(
-        model=model,
-        allowed_tools=[],
+def _call_claude(prompt: str, model: str) -> str:
+    """Call Claude CLI directly via subprocess. Simple, synchronous, no async needed."""
+    result = subprocess.run(
+        ["claude", "--model", model, "--print", "-p", prompt],
+        capture_output=True,
+        text=True,
     )
-
-    response_text = ""
-    async for message in query(prompt=prompt, options=opts):
-        if message.type == "result":
-            response_text = message.text
-            break
-
-    return response_text
+    if result.returncode != 0:
+        raise RuntimeError(f"Claude CLI error (exit {result.returncode}): {result.stderr[:500]}")
+    return result.stdout.strip()
 
 
-async def generate_summaries_claude(
+def generate_summaries_claude(
     structure: list,
     structure_to_list_fn,
     model: str,
-    max_concurrent: int = 4,
 ) -> list:
-    """Generate summaries for all nodes using Claude, with concurrency limit."""
+    """Generate summaries for all nodes using Claude CLI, sequentially."""
     nodes = structure_to_list_fn(structure)
-    sem = asyncio.Semaphore(max_concurrent)
+    total = len(nodes)
 
-    async def _summarize(node: dict) -> tuple[dict, str]:
+    for i, node in enumerate(nodes):
         text = node.get("text", "")
         if not text.strip():
-            return node, ""
+            continue
+
         prompt = SUMMARY_PROMPT.format(text=text)
-        async with sem:
-            summary = await _call_claude(prompt, model)
-        return node, summary
+        summary = _call_claude(prompt, model)
 
-    tasks = [_summarize(n) for n in nodes]
-    results = await asyncio.gather(*tasks)
-
-    for node, summary in results:
         if summary:
             if not node.get("nodes"):
                 node["summary"] = summary
             else:
                 node["prefix_summary"] = summary
+
+        print(f"    [{i+1}/{total}] {node.get('title', '?')[:50]}")
 
     return structure
 
@@ -151,7 +144,7 @@ def count_tree_nodes(nodes: list) -> int:
     return sum(1 + count_tree_nodes(n.get("nodes", [])) for n in nodes)
 
 
-async def build_pageindex_tree(
+def build_pageindex_tree(
     md_path: str,
     if_thinning: bool = False,
     min_token_threshold: int = 500,
@@ -159,7 +152,6 @@ async def build_pageindex_tree(
     if_text: bool = True,
     if_doc_description: bool = False,
     model: str = "claude-sonnet-4-20250514",
-    max_concurrent: int = 4,
 ) -> dict:
     """Build a PageIndex tree from a markdown file using PageIndex structure + Claude summaries."""
 
@@ -200,12 +192,11 @@ async def build_pageindex_tree(
             order=["title", "node_id", "summary", "prefix_summary", "text", "line_num", "nodes"],
         )
 
-        print(f"  Generating summaries via Claude ({model}, concurrency={max_concurrent})...")
-        tree_structure = await generate_summaries_claude(
+        print(f"  Generating summaries via Claude ({model})...")
+        tree_structure = generate_summaries_claude(
             tree_structure,
             pi["structure_to_list"],
             model=model,
-            max_concurrent=max_concurrent,
         )
 
         if not if_text:
@@ -236,7 +227,7 @@ async def build_pageindex_tree(
         print(f"  Generating document description...")
         clean_structure = pi["create_clean_structure_for_description"](tree_structure)
         prompt = DOC_DESCRIPTION_PROMPT.format(structure=json.dumps(clean_structure, indent=2)[:8000])
-        result["doc_description"] = await _call_claude(prompt, model)
+        result["doc_description"] = _call_claude(prompt, model)
 
     return result
 
@@ -261,7 +252,6 @@ def main():
     parser.add_argument("--thinning", action="store_true", help="Enable tree thinning")
     parser.add_argument("--min-tokens", type=int, default=500, help="Thinning threshold (default: 500)")
     parser.add_argument("--model", type=str, default="claude-sonnet-4-20250514", help="Claude model for summaries")
-    parser.add_argument("--concurrency", type=int, default=4, help="Max concurrent Claude calls (default: 4)")
     args = parser.parse_args()
 
     input_path = args.input.resolve()
@@ -285,7 +275,7 @@ def main():
     print()
 
     start = time.time()
-    result = asyncio.run(build_pageindex_tree(
+    result = build_pageindex_tree(
         md_path=str(input_path),
         if_thinning=args.thinning,
         min_token_threshold=args.min_tokens,
@@ -293,8 +283,7 @@ def main():
         if_text=not args.no_text,
         if_doc_description=args.doc_description,
         model=args.model,
-        max_concurrent=args.concurrency,
-    ))
+    )
     elapsed = time.time() - start
 
     # Write output
