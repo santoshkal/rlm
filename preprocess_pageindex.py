@@ -19,10 +19,11 @@ Requires:
 """
 
 import argparse
+import asyncio
 import json
 import os
-import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -95,42 +96,91 @@ DOC_DESCRIPTION_PROMPT = (
 )
 
 
-def _call_claude(prompt: str, model: str) -> str:
-    """Call Claude CLI directly via subprocess. Simple, synchronous, no async needed."""
-    result = subprocess.run(
-        ["claude", "--model", model, "--print", "-p", prompt],
-        capture_output=True,
-        text=True,
+async def _call_claude(prompt: str, model: str) -> str:
+    """One-shot async Claude call via claude_agent_sdk.query()."""
+    from claude_agent_sdk import (
+        query, ClaudeAgentOptions, AssistantMessage, ResultMessage, TextBlock,
     )
-    if result.returncode != 0:
-        raise RuntimeError(f"Claude CLI error (exit {result.returncode}): {result.stderr[:500]}")
-    return result.stdout.strip()
+
+    opts = ClaudeAgentOptions(model=model, allowed_tools=[])
+
+    response_text = ""
+    async for message in query(prompt=prompt, options=opts):
+        if isinstance(message, AssistantMessage):
+            for block in message.content:
+                if isinstance(block, TextBlock):
+                    response_text += block.text
+        elif isinstance(message, ResultMessage):
+            if message.is_error:
+                raise RuntimeError(f"Claude error: {message.result or response_text}")
+            # Do NOT break — let the generator exhaust naturally to avoid
+            # anyio cancel-scope cleanup errors across task boundaries.
+
+    return response_text
 
 
 def generate_summaries_claude(
     structure: list,
     structure_to_list_fn,
     model: str,
+    max_concurrent: int | None = None,
 ) -> list:
-    """Generate summaries for all nodes using Claude CLI, sequentially."""
+    """Generate summaries for all nodes using Claude, concurrently.
+
+    Uses the same pattern as PipelineREPL._llm_query_batched:
+    a dedicated background event loop on a daemon thread, asyncio.Semaphore
+    for concurrency gating, and a single asyncio.gather() dispatch.
+    """
+    if max_concurrent is None:
+        max_concurrent = os.cpu_count() or 4
+
     nodes = structure_to_list_fn(structure)
+    # Filter to nodes that have text to summarize
+    work_items = [(i, node) for i, node in enumerate(nodes) if node.get("text", "").strip()]
     total = len(nodes)
+    completed = [0]  # mutable counter for progress
 
-    for i, node in enumerate(nodes):
-        text = node.get("text", "")
-        if not text.strip():
-            continue
+    # Background event loop (same pattern as PipelineREPL)
+    sub_loop = asyncio.new_event_loop()
+    sub_thread = threading.Thread(target=sub_loop.run_forever, daemon=True)
+    sub_thread.start()
 
-        prompt = SUMMARY_PROMPT.format(text=text)
-        summary = _call_claude(prompt, model)
+    sem = asyncio.Semaphore(max_concurrent)
 
-        if summary:
-            if not node.get("nodes"):
-                node["summary"] = summary
-            else:
-                node["prefix_summary"] = summary
+    async def _throttled_call(idx: int, node: dict) -> tuple[int, dict, str]:
+        prompt = SUMMARY_PROMPT.format(text=node["text"])
+        async with sem:
+            summary = await _call_claude(prompt, model)
+        completed[0] += 1
+        print(f"    [{completed[0]}/{len(work_items)}] {node.get('title', '?')[:50]}")
+        return idx, node, summary
 
-        print(f"    [{i+1}/{total}] {node.get('title', '?')[:50]}")
+    async def _run_batch():
+        tasks = [_throttled_call(i, node) for i, node in work_items]
+        return await asyncio.gather(*tasks, return_exceptions=True)
+
+    try:
+        future = asyncio.run_coroutine_threadsafe(_run_batch(), sub_loop)
+        results = future.result()
+
+        errors = 0
+        for r in results:
+            if isinstance(r, Exception):
+                errors += 1
+                print(f"    WARNING: summary failed: {r}")
+                continue
+            idx, node, summary = r
+            if summary:
+                if not node.get("nodes"):
+                    node["summary"] = summary
+                else:
+                    node["prefix_summary"] = summary
+
+        if errors:
+            print(f"    {errors}/{len(work_items)} summaries failed")
+    finally:
+        sub_loop.call_soon_threadsafe(sub_loop.stop)
+        sub_thread.join(timeout=5)
 
     return structure
 
@@ -152,6 +202,7 @@ def build_pageindex_tree(
     if_text: bool = True,
     if_doc_description: bool = False,
     model: str = "claude-sonnet-4-20250514",
+    max_concurrent: int | None = None,
 ) -> dict:
     """Build a PageIndex tree from a markdown file using PageIndex structure + Claude summaries."""
 
@@ -192,11 +243,13 @@ def build_pageindex_tree(
             order=["title", "node_id", "summary", "prefix_summary", "text", "line_num", "nodes"],
         )
 
-        print(f"  Generating summaries via Claude ({model})...")
+        concurrency = max_concurrent or os.cpu_count() or 4
+        print(f"  Generating summaries via Claude ({model}, concurrency={concurrency})...")
         tree_structure = generate_summaries_claude(
             tree_structure,
             pi["structure_to_list"],
             model=model,
+            max_concurrent=concurrency,
         )
 
         if not if_text:
@@ -227,7 +280,16 @@ def build_pageindex_tree(
         print(f"  Generating document description...")
         clean_structure = pi["create_clean_structure_for_description"](tree_structure)
         prompt = DOC_DESCRIPTION_PROMPT.format(structure=json.dumps(clean_structure, indent=2)[:8000])
-        result["doc_description"] = _call_claude(prompt, model)
+        # Single async call via background loop
+        loop = asyncio.new_event_loop()
+        t = threading.Thread(target=loop.run_forever, daemon=True)
+        t.start()
+        try:
+            future = asyncio.run_coroutine_threadsafe(_call_claude(prompt, model), loop)
+            result["doc_description"] = future.result()
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+            t.join(timeout=5)
 
     return result
 
@@ -252,6 +314,8 @@ def main():
     parser.add_argument("--thinning", action="store_true", help="Enable tree thinning")
     parser.add_argument("--min-tokens", type=int, default=500, help="Thinning threshold (default: 500)")
     parser.add_argument("--model", type=str, default="claude-sonnet-4-20250514", help="Claude model for summaries")
+    parser.add_argument("--concurrency", type=int, default=None,
+                        help=f"Max concurrent Claude calls (default: cpu_count={os.cpu_count() or 4})")
     args = parser.parse_args()
 
     input_path = args.input.resolve()
@@ -265,11 +329,13 @@ def main():
     else:
         output_path = output_path.resolve()
 
+    concurrency = args.concurrency or os.cpu_count() or 4
     print(f"PageIndex tree builder (Claude summaries)")
     print(f"{'='*60}")
     print(f"Input:       {input_path}")
     print(f"  Size:      {input_path.stat().st_size:,} bytes")
     print(f"Summaries:   {'no' if args.no_summaries else 'yes (' + args.model + ')'}")
+    print(f"Concurrency: {concurrency}")
     print(f"Include text: {'no' if args.no_text else 'yes'}")
     print(f"Thinning:    {'yes (threshold: ' + str(args.min_tokens) + ')' if args.thinning else 'no'}")
     print()
@@ -282,6 +348,7 @@ def main():
         if_summaries=not args.no_summaries,
         if_text=not args.no_text,
         if_doc_description=args.doc_description,
+        max_concurrent=concurrency,
         model=args.model,
     )
     elapsed = time.time() - start

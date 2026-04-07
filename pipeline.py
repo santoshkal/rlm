@@ -202,6 +202,25 @@ def load_config(config_path: Path) -> dict:
         "max_iterations": llm_cfg.get("max_iterations", 15),
     }
 
+    # PageIndex settings (Step 1: pre-process code_explanation into tree)
+    pi_cfg = cfg.get("pageindex", {})
+    resolved["pageindex"] = {
+        "enabled": pi_cfg.get("enabled", True),
+        "model": pi_cfg.get("model", llm_cfg.get("sub_model", "claude-sonnet-4-20250514")),
+        "concurrency": pi_cfg.get("concurrency", None),  # None = cpu_count
+        "thinning": pi_cfg.get("thinning", False),
+        "min_token_threshold": pi_cfg.get("min_token_threshold", 500),
+        "include_text": pi_cfg.get("include_text", True),
+        "regenerate": pi_cfg.get("regenerate", False),  # force regeneration even if file exists
+    }
+
+    # If page_index path not explicitly set, auto-derive from output_dir
+    if "page_index" not in metadata_paths and pi_cfg.get("enabled", True):
+        code_exp_path = resolved["code_explanation_path"]
+        pi_output = resolved["output_dir"] / f"{code_exp_path.stem}.pageindex.json"
+        metadata_paths["page_index"] = pi_output
+        resolved["metadata_paths"] = metadata_paths
+
     resolved["llm_sections"] = cfg.get("sections", [
         "executive-summary", "program-structure", "control-flow-analysis",
         "data-flow-analysis", "inter-program-communication", "business-logic",
@@ -1669,7 +1688,49 @@ async def run_pipeline(config_path: Path):
     print(f"  Sub SDK:          claude_agent_sdk.query() (one-shot)")
     print()
 
-    # Load inputs
+    # =========================================================================
+    # Step 1: PageIndex pre-processing (generate tree from code_explanation)
+    # =========================================================================
+    pi_cfg = cfg["pageindex"]
+    pi_path = cfg["metadata_paths"].get("page_index")
+
+    if pi_cfg["enabled"] and pi_path:
+        if pi_path.exists() and not pi_cfg["regenerate"]:
+            print(f"[Step 1] PageIndex tree exists, skipping: {pi_path}")
+        else:
+            print(f"[Step 1] Generating PageIndex tree from code explanation...")
+            from preprocess_pageindex import build_pageindex_tree, count_tree_nodes
+
+            pi_start = time.time()
+            pi_result = build_pageindex_tree(
+                md_path=str(cfg["code_explanation_path"]),
+                if_summaries=True,
+                if_text=pi_cfg["include_text"],
+                if_thinning=pi_cfg["thinning"],
+                min_token_threshold=pi_cfg["min_token_threshold"],
+                model=pi_cfg["model"],
+                max_concurrent=pi_cfg["concurrency"],
+            )
+            pi_elapsed = time.time() - pi_start
+
+            # Write PageIndex tree
+            pi_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(pi_path, "w", encoding="utf-8") as f:
+                json.dump(pi_result, f, indent=2)
+
+            total_nodes = count_tree_nodes(pi_result.get("structure", []))
+            print(f"  PageIndex: {total_nodes} nodes, "
+                  f"{pi_path.stat().st_size:,} bytes, {pi_elapsed:.1f}s")
+            print(f"  Saved to: {pi_path}")
+        print()
+    else:
+        if not pi_cfg["enabled"]:
+            print("[Step 1] PageIndex disabled, skipping")
+            print()
+
+    # =========================================================================
+    # Step 2: Load inputs and run RLM REPL pipeline
+    # =========================================================================
     template_data = load_template(cfg["template_path"])
     metadata = load_all_metadata(cfg)
 
