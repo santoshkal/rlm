@@ -36,8 +36,8 @@ inputs:
 # Output
 # ---------------------------------------------------------------------------
 output:
-  directory: ./output-23-03-csharp
-  log_dir: ./logs-23-03-csharp
+  directory: ./output-07-04-csharp
+  log_dir: ./logs-07-04-csharp
 
 # ---------------------------------------------------------------------------
 # Step 1: PageIndex — build hierarchical tree from code_explanation
@@ -46,7 +46,8 @@ pageindex:
   enabled: true
 
   # Model for generating node summaries
-  model: claude-sonnet-4-20250514
+  # model: claude-sonnet-4-20250514
+  model: claude-opus-4-6
 
   # Max concurrent Claude calls for summary generation (default: cpu_count)
   # concurrency: 4

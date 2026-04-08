@@ -1540,6 +1540,8 @@ async def process_section(
 
     try:
         # 2. Load variables into REPL
+        # TODO: When PageIndex with include_text=true is available, skip loading
+        # the full code_explanation into context — it's redundant with page_index nodes.
         repl.add_context(code_explanation, "context")
         repl.add_context(metadata, "metadata")
         repl.add_context(instruction, "section_instruction")
