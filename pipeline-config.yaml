@@ -45,19 +45,19 @@ output:
 pageindex:
   enabled: true
 
-  # Model for generating node summaries
-  # model: claude-sonnet-4-20250514
-  model: claude-opus-4-6
+  # Mode: "extract" (zero-LLM, parses Purpose blocks from doc) or "llm" (Claude summaries)
+  # "extract" is instant and free — requires structured doc with Purpose blocks.
+  # "llm" works with any markdown but costs API calls.
+  mode: extract
 
-  # Max concurrent Claude calls for summary generation (default: cpu_count)
-  # concurrency: 4
+  # LLM mode settings (only used when mode: llm)
+  model: claude-opus-4-6
+  # concurrency: 4  # Max concurrent Claude calls (default: cpu_count)
+  # thinning: false
+  # min_token_threshold: 500
 
   # Include full text content in tree nodes (used by root LLM for retrieval)
   include_text: true
-
-  # Tree thinning — merge small nodes below token threshold
-  thinning: false
-  min_token_threshold: 500
 
   # Force regeneration even if page_index file already exists
   regenerate: false

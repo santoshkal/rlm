@@ -206,6 +206,7 @@ def load_config(config_path: Path) -> dict:
     pi_cfg = cfg.get("pageindex", {})
     resolved["pageindex"] = {
         "enabled": pi_cfg.get("enabled", True),
+        "mode": pi_cfg.get("mode", "extract"),  # "extract" (zero-LLM) or "llm"
         "model": pi_cfg.get("model", llm_cfg.get("sub_model", "claude-sonnet-4-20250514")),
         "concurrency": pi_cfg.get("concurrency", None),  # None = cpu_count
         "thinning": pi_cfg.get("thinning", False),
@@ -1700,19 +1701,41 @@ async def run_pipeline(config_path: Path):
         if pi_path.exists() and not pi_cfg["regenerate"]:
             print(f"[Step 1] PageIndex tree exists, skipping: {pi_path}")
         else:
-            print(f"[Step 1] Generating PageIndex tree from code explanation...")
-            from preprocess_pageindex import build_pageindex_tree, count_tree_nodes
-
+            mode = pi_cfg["mode"]
             pi_start = time.time()
-            pi_result = build_pageindex_tree(
-                md_path=str(cfg["code_explanation_path"]),
-                if_summaries=True,
-                if_text=pi_cfg["include_text"],
-                if_thinning=pi_cfg["thinning"],
-                min_token_threshold=pi_cfg["min_token_threshold"],
-                model=pi_cfg["model"],
-                max_concurrent=pi_cfg["concurrency"],
-            )
+
+            if mode == "extract":
+                print(f"[Step 1] Extracting PageIndex tree (zero-LLM)...")
+                from extract_pageindex import build_tree, count_nodes
+
+                with open(cfg["code_explanation_path"], "r", encoding="utf-8") as f:
+                    content = f.read()
+                pi_result = build_tree(content)
+                total_nodes = count_nodes(pi_result.get("structure", []))
+
+                if not pi_cfg["include_text"]:
+                    for chunk in pi_result.get("structure", []):
+                        for block in chunk.get("nodes", []):
+                            block.pop("text", None)
+
+            elif mode == "llm":
+                print(f"[Step 1] Generating PageIndex tree via LLM ({pi_cfg['model']})...")
+                from preprocess_pageindex import build_pageindex_tree, count_tree_nodes
+
+                pi_result = build_pageindex_tree(
+                    md_path=str(cfg["code_explanation_path"]),
+                    if_summaries=True,
+                    if_text=pi_cfg["include_text"],
+                    if_thinning=pi_cfg["thinning"],
+                    min_token_threshold=pi_cfg["min_token_threshold"],
+                    model=pi_cfg["model"],
+                    max_concurrent=pi_cfg["concurrency"],
+                )
+                total_nodes = count_tree_nodes(pi_result.get("structure", []))
+            else:
+                print(f"ERROR: Unknown pageindex mode: {mode}")
+                sys.exit(1)
+
             pi_elapsed = time.time() - pi_start
 
             # Write PageIndex tree
@@ -1720,7 +1743,6 @@ async def run_pipeline(config_path: Path):
             with open(pi_path, "w", encoding="utf-8") as f:
                 json.dump(pi_result, f, indent=2)
 
-            total_nodes = count_tree_nodes(pi_result.get("structure", []))
             print(f"  PageIndex: {total_nodes} nodes, "
                   f"{pi_path.stat().st_size:,} bytes, {pi_elapsed:.1f}s")
             print(f"  Saved to: {pi_path}")
