@@ -30,14 +30,9 @@ from pathlib import Path
 import yaml
 
 try:
-    from claude_agent_sdk import (
-        AssistantMessage,
-        ClaudeAgentOptions,
-        ClaudeSDKClient,
-        ResultMessage,
-        TextBlock,
-        query,
-    )
+    from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions,
+                                  ClaudeSDKClient, ResultMessage, TextBlock,
+                                  query)
 except ImportError:
     print(
         "ERROR: claude-agent-sdk not installed.\n"
@@ -222,6 +217,19 @@ def load_config(config_path: Path) -> dict:
         metadata_paths["page_index"] = pi_output
         resolved["metadata_paths"] = metadata_paths
 
+    # Cross-references: if path is a directory, defer per-file resolution until source_file
+    # is known (after page_index). Stash the dir separately and remove from metadata_paths.
+    if "cross_references" in metadata_paths:
+        xr_path = metadata_paths["cross_references"]
+        if xr_path.is_dir():
+            resolved["cross_references_dir"] = xr_path
+            del metadata_paths["cross_references"]
+            resolved["metadata_paths"] = metadata_paths
+        else:
+            resolved["cross_references_dir"] = None
+    else:
+        resolved["cross_references_dir"] = None
+
     resolved["llm_sections"] = cfg.get("sections", [
         "executive-summary", "program-structure", "control-flow-analysis",
         "data-flow-analysis", "inter-program-communication", "business-logic",
@@ -230,6 +238,11 @@ def load_config(config_path: Path) -> dict:
     resolved["skip_sections"] = set(cfg.get("skip_sections", [
         "document-header", "detailed-code-explanation", "metadata-appendix",
     ]))
+
+    # Deterministic sections — generated from metadata by pure-Python functions.
+    # Any section_id in this list will try deterministic generation first, falling
+    # back to RLM if the required metadata is missing.
+    resolved["deterministic_sections"] = cfg.get("deterministic_sections", [])
 
     return resolved
 
@@ -681,6 +694,31 @@ When you want to execute Python code, wrap it in triple backticks with 'repl' la
 print("hello")
 ```
 
+**HOW THE REPL WORKS (CRITICAL — READ CAREFULLY):**
+
+- The ```repl``` blocks you write are **actually executed** by the pipeline between iterations.
+  You are NOT describing a plan — you are writing code that WILL run.
+- After you submit a response containing ```repl``` blocks, the pipeline:
+  1. Extracts every ```repl``` block from your message (in order).
+  2. Executes each one in a persistent Python REPL (variables carry over between blocks).
+  3. Feeds all stdout output back to you in the next iteration.
+- You will then see the actual print() output and can continue based on real data.
+- You can write MULTIPLE ```repl``` blocks in a single response — they all execute.
+
+**DO NOT:**
+- Say "the REPL environment must be executed" — it IS executed automatically, every turn.
+- Say "I cannot execute REPL blocks" or "the repl skill is not available" — this is wrong.
+  The ```repl``` fenced code blocks are the execution mechanism.
+- Call FINAL() with placeholder text like "[To be populated by REPL execution]" — that means
+  you skipped the REPL and gave up. Run the REPL, read the output, then FINAL() with real content.
+- Treat this like Claude Code "plan mode" — this is a different environment.
+
+**DO:**
+- Write ```repl``` blocks in iteration 1 to explore metadata and print what you find.
+- Read the stdout that comes back in iteration 2.
+- Write more ```repl``` blocks based on what you saw, calling llm_query_batched() where needed.
+- Only call FINAL() once you have concrete, verified content assembled from real REPL output.
+
 ## B. Document Structure
 
 Your `context` is a markdown string with a consistent hierarchy:
@@ -700,23 +738,47 @@ strategy based on whether a `page_index` tree is available in `metadata`:
 ### C1. With PageIndex tree (preferred when available)
 
 If `metadata` contains a `page_index` key, use it for targeted retrieval instead of
-brute-force splitting:
+brute-force splitting. The tree has a **chunk → block** hierarchy. Each chunk may have
+`tags` (keyword list) and `retrieval_questions` (questions the chunk can answer).
+Each block has `summary`, `purpose`, `technical_details`, `cross_references`,
+`call_flow`, and `data_flow` fields.
+
+**Three-stage retrieval:**
+1. **Stage 1 — Chunk selection via tags + questions**: Scan chunk `tags` and
+   `retrieval_questions` to find chunks relevant to THIS section's topic.
+   This is fast keyword/semantic matching — no need to read block details yet.
+   **Fallback**: If no chunks match, scan all chunks by `summary` instead.
+2. **Stage 2 — Block selection via summaries**: Within relevant chunks, scan
+   block `summary` and `purpose` fields to identify specific blocks.
+3. **Stage 3 — Assemble enriched context and send**: For each selected block,
+   combine ALL its structured fields (`purpose`, `technical_details`,
+   `cross_references`, `call_flow`, `data_flow`) AND its full `text` into one
+   enriched prompt. Send this combined context to sub-LLMs via llm_query_batched.
+   The sub-LLM receives pre-digested metadata alongside raw text, so it doesn't
+   have to parse text to find call flows or dependencies — they're already extracted.
 
 ```repl
 pi = metadata.get('page_index', {})
 tree = pi.get('structure', [])
 if tree:
-    print(f"PageIndex tree: {len(tree)} top-level sections")
-    def show_tree(nodes, indent=0):
-        for n in nodes:
-            summary = n.get('summary', n.get('prefix_summary', ''))[:80]
-            print(f"{'  '*indent}{n.get('node_id','?')} {n['title']} | {summary}...")
-            show_tree(n.get('nodes', []), indent+1)
-    show_tree(tree)
+    print(f"PageIndex tree: {len(tree)} chunks")
+    # Stage 1: Find relevant chunks by tags and retrieval questions
+    section_topic = section_title.lower()
+    relevant_chunks = []
+    for chunk in tree:
+        tags = [t.lower() for t in chunk.get('tags', [])]
+        questions = [q.lower() for q in chunk.get('retrieval_questions', [])]
+        summary = chunk.get('summary', '').lower()
+        # Check if any tag, question, or summary relates to this section
+        if any(topic_word in ' '.join(tags + questions + [summary])
+               for topic_word in section_topic.split()):
+            relevant_chunks.append(chunk)
+            print(f"  MATCH [{chunk['node_id']}] {chunk['title']}")
+            print(f"    tags: {chunk.get('tags', [])[:5]}...")
+        else:
+            print(f"  skip  [{chunk['node_id']}] {chunk['title']}")
+    print(f"Selected {len(relevant_chunks)}/{len(tree)} chunks")
 ```
-
-Then select only the nodes relevant to THIS section by reading their summaries, and
-extract their `text` field for sub-LLM calls. This replaces the brute-force approach.
 
 ### C2. Without PageIndex (fallback)
 
@@ -728,12 +790,28 @@ Do NOT call llm_query or llm_query_batched until you have reviewed the available
 
 ## D. Chunking Strategy (Decision Tree)
 
-### D1. With PageIndex tree
+### D1. With PageIndex tree (three-stage retrieval)
 
-1. Read node summaries to identify sections relevant to THIS documentation section
-2. Collect `text` from relevant nodes only (skip irrelevant ones)
-3. If a relevant node has no `text`, fall back to extracting from `context` using `line_num`
-4. Send only the relevant texts to sub-LLMs via llm_query_batched
+1. **Stage 1 — Chunk selection via tags/questions**: Match chunk `tags` and `retrieval_questions`
+   against this section's topic keywords. Select chunks where tags/questions overlap with the topic.
+   When in doubt, include the chunk — it's cheaper to send extra blocks than to miss relevant ones.
+   **Fallback**: If NO chunks match via tags/questions, skip Stage 1 and fall back to scanning
+   all chunks using `title`, `summary`, and block `summary`/`purpose` fields (i.e., go directly
+   to Stage 2 across all chunks).
+2. **Stage 2 — Block selection via summaries**: Within selected chunks (or all chunks if Stage 1
+   had no matches), scan block `summary` and `purpose` fields to identify blocks relevant
+   to this section.
+3. **Stage 3 — Assemble enriched context and send**: For each selected block, **assemble a
+   combined context** from ALL its structured fields (`purpose`, `technical_details`,
+   `cross_references`, `call_flow`, `data_flow`) AND its full `text`. Send this enriched
+   context to sub-LLMs via llm_query_batched. The sub-LLM receives pre-digested metadata
+   alongside raw text, so it doesn't have to parse the text to find call flows or
+   dependencies — they're already extracted at the top.
+
+**Direct computation alternative**: For sections that only need facts (counts, lists of
+dependencies, etc.), you may compute directly from structured fields without calling
+sub-LLMs at all. For example, iterate `block['cross_references']['dependencies']` to
+collect all external dependencies. Reserve sub-LLM calls for prose synthesis.
 
 ### D2. Without PageIndex (fallback)
 
@@ -862,6 +940,30 @@ use only the keys that `metadata.keys()` reports.
       print(f"{'  '*depth}[{node.get('node_id')}] {node['title']} (text={has_text}) | {summary}")
   ```
 
+**cross_references** — LSP-derived call/dependency edges for the current file (verified, deterministic):
+  Top-level keys: `file`, `symbols`, `cross_file_outgoing`, `cross_file_incoming`, `intra_file_refs`.
+  - `symbols`: per-file inventory `[{name, kind_name, parent, line, range_start, range_end}, ...]`
+  - `cross_file_outgoing`: symbols defined in THIS file, referenced in OTHER files
+    `[{symbol, kind, defined_in, defined_at_line, referenced_in, referenced_at_line}, ...]`
+  - `cross_file_incoming`: symbols defined in OTHER files, referenced in THIS file (i.e., this file's
+    external dependencies) — same shape as `cross_file_outgoing`.
+  - `intra_file_refs`: references WITHIN this file, resolved with from→to relationship
+    `[{file, from_symbol, from_kind, from_line, to_symbol, to_kind, to_line, relationship}, ...]`
+
+  Use this PRIMARY for graph/table sections (Assembly References, Control Flow, Code References,
+  dependency Mermaid diagrams). The data is verified by the language server — no LLM inference
+  needed. Compute counts, build Mermaid edges, and generate tables directly in REPL Python code.
+  Reserve sub-LLM calls for prose synthesis only (e.g., business context narrative).
+
+  ```repl
+  xr = metadata.get('cross_references', {})
+  print(f"File: {xr.get('file')}")
+  print(f"  Symbols: {len(xr.get('symbols', []))}")
+  print(f"  Outgoing (this file used by others): {len(xr.get('cross_file_outgoing', []))}")
+  print(f"  Incoming (this file uses externals): {len(xr.get('cross_file_incoming', []))}")
+  print(f"  Intra-file refs: {len(xr.get('intra_file_refs', []))}")
+  ```
+
 For **any other metadata key** you encounter, start by inspecting its structure:
 ```repl
 import json
@@ -917,30 +1019,76 @@ for i, chunk in enumerate(chunks):
     print(f"  Chunk {i+1}: {len(chunk):,} chars | {header}")
 ```
 
-Example 2a — Targeted extraction with PageIndex (send only relevant nodes to sub-LLMs):
+Example 2a — Three-stage retrieval with PageIndex (tags → summaries → text):
 ```repl
-# Select nodes relevant to this section by scanning summaries
-relevant_nodes = []
-for depth, node in all_nodes:
-    summary = node.get('summary', node.get('prefix_summary', ''))
-    text = node.get('text', '')
-    if text and (section_title.lower() in summary.lower() or relevant_keyword_check(summary)):
-        relevant_nodes.append(node)
+# Stage 1: Select chunks by tags and retrieval questions
+topic_words = set(section_title.lower().split())
+relevant_chunks = []
+for chunk in tree:
+    tags = set(t.lower() for t in chunk.get('tags', []))
+    questions = ' '.join(chunk.get('retrieval_questions', [])).lower()
+    summary = chunk.get('summary', '').lower()
+    searchable = tags | set(summary.split()) | set(questions.split())
+    if topic_words & searchable:
+        relevant_chunks.append(chunk)
+print(f"Stage 1: {len(relevant_chunks)}/{len(tree)} chunks matched by tags/questions")
 
-print(f"Selected {len(relevant_nodes)} relevant nodes out of {len(all_nodes)}")
+# Fallback: if no chunks matched by tags/questions, scan all chunks by summary
+if not relevant_chunks:
+    print("  No tag/question matches — falling back to summary-based scan of all chunks")
+    relevant_chunks = tree
+
+# Stage 2: Select blocks by summary and structured fields
+relevant_blocks = []
+for chunk in relevant_chunks:
+    for block in chunk.get('nodes', []):
+        summary = block.get('summary', '').lower()
+        purpose = str(block.get('purpose', {})).lower()
+        if any(w in summary or w in purpose for w in topic_words):
+            relevant_blocks.append(block)
+print(f"Stage 2: {len(relevant_blocks)} blocks matched by summary/purpose")
+
+# Stage 3: Assemble enriched context per block (structured fields + text)
+def assemble_block_context(block):
+    parts = [f"Block: {block['title']}"]
+    if block.get('summary'):
+        parts.append(f"\nSummary: {block['summary']}")
+    if block.get('purpose'):
+        parts.append("\nPurpose:")
+        for k, v in block['purpose'].items():
+            parts.append(f"  {k.replace('_', ' ').title()}: {v}")
+    if block.get('technical_details'):
+        parts.append("\nTechnical Details:")
+        for k, v in block['technical_details'].items():
+            parts.append(f"  {k.replace('_', ' ').title()}: {v}")
+    if block.get('cross_references'):
+        parts.append("\nCross-References:")
+        for k, v in block['cross_references'].items():
+            parts.append(f"  {k.replace('_', ' ').title()}: {v}")
+    if block.get('call_flow'):
+        parts.append("\nCall Flow:")
+        for entry in block['call_flow']:
+            parts.append(f"  {entry}")
+    if block.get('data_flow'):
+        parts.append("\nData Flow:")
+        for entry in block['data_flow']:
+            parts.append(f"  {entry}")
+    if block.get('text'):
+        parts.append(f"\n--- Full Text ---\n{block['text']}")
+    return "\n".join(parts)
 
 query = (
-    f"Extract information relevant to '{section_title}' from this code explanation section. "
-    f"Focus on the aspects described in the section instruction. "
-    f"Return ONLY facts explicitly stated in the provided text. "
-    f"Do NOT infer, extrapolate, or invent names, values, or line numbers "
-    f"that are not literally present in the text. "
+    f"Extract information relevant to '{section_title}' from this code block. "
+    f"You receive both pre-extracted structured fields (Purpose, Technical Details, "
+    f"Cross-References, Call Flow, Data Flow) and the full text. Use the structured "
+    f"fields as primary facts and the text for nuance. "
+    f"Return ONLY facts explicitly stated. Do NOT infer or invent names, values, or line numbers. "
     f"No reasoning, no meta-commentary, no preambles. Start directly with the findings."
 )
-prompts = [f"{query}\n\nSection '{n['title']}' ({len(n['text']):,} chars):\n{n['text']}" for n in relevant_nodes]
+prompts = [f"{query}\n\n{assemble_block_context(b)}" for b in relevant_blocks]
 results = llm_query_batched(prompts)
 for i, r in enumerate(results):
-    print(f"Node {relevant_nodes[i]['node_id']} findings: {r[:200]}...")
+    print(f"Block {relevant_blocks[i]['node_id']} findings: {r[:200]}...")
 ```
 
 Example 2b — Batch extraction per chunk without PageIndex (fallback):
@@ -1000,44 +1148,146 @@ else:
     print(f"All {len(cobol_names)} COBOL names verified in source data.")
 ```
 
-Example 5 — Metadata-driven section (use when section_instruction references metadata):
+Example 5 — Using structured block fields directly (no sub-LLM needed):
 ```repl
-# Step 1: Always discover what metadata is available
-print("Available metadata:", list(metadata.keys()))
+# For sections about dependencies, calls, or cross-references, extract
+# structured data directly from block fields instead of sending to sub-LLMs.
 
-# Step 2: Work with whatever sources are present
+pi = metadata.get('page_index', {})
+tree = pi.get('structure', [])
+
+# Example: Collect all external dependencies across all blocks
+all_deps = []
+all_calls = []
+for chunk in tree:
+    for block in chunk.get('nodes', []):
+        xrefs = block.get('cross_references', {})
+        if xrefs.get('dependencies'):
+            all_deps.append(f"{block['title']}: {xrefs['dependencies']}")
+        tech = block.get('technical_details', {})
+        if tech.get('calls') and tech['calls'] != 'None':
+            all_calls.append(f"{block['title']}: {tech['calls']}")
+
+print(f"Dependencies found in {len(all_deps)} blocks")
+print(f"Call relationships found in {len(all_calls)} blocks")
+
+# Example: Collect all call flows for control-flow sections
+for chunk in tree:
+    for block in chunk.get('nodes', []):
+        if block.get('call_flow'):
+            print(f"  {block['title']}:")
+            for flow in block['call_flow']:
+                print(f"    {flow}")
+```
+
+Example 6 — Discover all metadata sources:
+```repl
+print("Available metadata:", list(metadata.keys()))
 for key in metadata:
     val = metadata[key]
     if isinstance(val, dict):
-        print(f"  {key}: dict with top-level keys {list(val.keys())[:8]}")
+        print(f"  {key}: dict with keys {list(val.keys())[:8]}")
     elif isinstance(val, list):
         print(f"  {key}: list with {len(val)} entries")
-
-# Step 3: Extract information from specific sources (examples)
-# -- SuperBol CFG (COBOL control flow) --
-if 'superbol_cfg' in metadata:
-    cfg = metadata['superbol_cfg']
-    print(f"SuperBol: {len(cfg.get('nodes', []))} nodes, {len(cfg.get('performs', {}))} perform relationships")
-
-# -- Structural outline (classes/methods) --
-if 'structural_outline' in metadata:
-    outline = metadata['structural_outline'].get('outline', {})
-    classes = outline.get('classes', [])
-    total_methods = sum(len(c.get('methods', [])) for c in classes)
-    print(f"Outline: {len(classes)} classes, {total_methods} methods")
-
-# -- Tree-sitter syntax tree --
-if 'syntax_tree' in metadata:
-    st = metadata['syntax_tree']
-    print(f"AST: language={st.get('language')}, nodes={st.get('node_count')}")
-
-# -- Tree-sitter graph --
-if 'treesitter_graph' in metadata:
-    graph = metadata['treesitter_graph']
-    if isinstance(graph, dict):
-        graph = graph.get('graph', [])
-    print(f"TS Graph: {len(graph)} scope nodes")
 ```
+
+## G2. Graph-heavy sections — use cross_references when available
+
+For sections about dependencies, control flow, or code references, prefer
+`metadata['cross_references']` over sub-LLM extraction. The data is verified by the
+language server (LSP) — it is NOT inferred from prose. Build Mermaid diagrams and
+tables in REPL Python code, and emit the section directly via FINAL() with minimal
+or zero sub-LLM calls.
+
+Example 7 — Build dependency Mermaid diagram from cross_references (Assembly References section):
+```repl
+xr = metadata.get('cross_references', {})
+incoming = xr.get('cross_file_incoming', [])  # external symbols this file uses
+outgoing = xr.get('cross_file_outgoing', [])  # this file's symbols used elsewhere
+
+# Group incoming dependencies by source file
+from collections import defaultdict
+deps_by_file = defaultdict(list)
+for ref in incoming:
+    deps_by_file[ref['defined_in']].append(ref['symbol'])
+
+# Build Mermaid graph: this file -> each external file it depends on
+mermaid_lines = ["graph LR", f"  CURRENT[\"{program_name}\"]"]
+for i, (src_file, symbols) in enumerate(sorted(deps_by_file.items())):
+    node_id = f"DEP{i}"
+    label = src_file.replace('"', '')
+    mermaid_lines.append(f'  {node_id}["{label}<br/>({len(symbols)} symbols)"]')
+    mermaid_lines.append(f'  CURRENT --> {node_id}')
+
+mermaid = "```mermaid\n" + "\n".join(mermaid_lines) + "\n```"
+print(mermaid[:500])
+print(f"\nTotal dependencies: {len(deps_by_file)} files, {len(incoming)} symbol references")
+```
+
+Example 8 — Build call graph from intra_file_refs (Control Flow section):
+```repl
+xr = metadata.get('cross_references', {})
+intra = xr.get('intra_file_refs', [])
+
+# Build call graph edges (from_symbol -> to_symbol)
+edges = set()
+for ref in intra:
+    edges.add((ref['from_symbol'], ref['to_symbol']))
+
+mermaid_lines = ["graph LR"]
+for src, dst in sorted(edges):
+    # Sanitize node IDs for Mermaid (alphanumeric + underscore only)
+    src_id = src.replace('.', '_').replace('-', '_')
+    dst_id = dst.replace('.', '_').replace('-', '_')
+    mermaid_lines.append(f'  {src_id}["{src}"] --> {dst_id}["{dst}"]')
+
+mermaid = "```mermaid\n" + "\n".join(mermaid_lines) + "\n```"
+print(f"Call graph: {len(edges)} edges from {len(intra)} references")
+print(mermaid[:500])
+```
+
+Example 9 — Build symbols reference table (Code References section):
+```repl
+xr = metadata.get('cross_references', {})
+symbols = xr.get('symbols', [])
+
+# Group by kind
+from collections import defaultdict
+by_kind = defaultdict(list)
+for s in symbols:
+    by_kind[s['kind_name']].append(s)
+
+# Build markdown table
+lines = ["| Kind | Name | Parent | Line | Range |", "|---|---|---|---|---|"]
+for kind, items in sorted(by_kind.items()):
+    for s in sorted(items, key=lambda x: x['line']):
+        lines.append(f"| {kind} | {s['name']} | {s.get('parent', '-')} | {s['line']} | {s['range_start']}-{s['range_end']} |")
+
+table = "\n".join(lines)
+print(f"Symbols table: {len(symbols)} entries across {len(by_kind)} kinds")
+print(table[:500])
+```
+
+Example 10 — Compute exact dependency counts and incoming impact:
+```repl
+xr = metadata.get('cross_references', {})
+outgoing = xr.get('cross_file_outgoing', [])
+
+# Which symbols defined here are most depended on?
+from collections import Counter
+symbol_usage = Counter(ref['symbol'] for ref in outgoing)
+files_depending_on_us = set(ref['referenced_in'] for ref in outgoing)
+
+print(f"Files depending on this one: {len(files_depending_on_us)}")
+print(f"Top 10 most-referenced symbols (blast radius):")
+for sym, count in symbol_usage.most_common(10):
+    print(f"  {sym}: referenced {count} times")
+```
+
+When using cross_references for graph-heavy sections, you can typically emit the section
+with **zero or one** sub-LLM call (just to add narrative prose around the deterministic
+table/diagram you computed in REPL). Do NOT ask sub-LLMs to extract dependencies from
+prose when cross_references is available — the LSP data is the source of truth.
 
 ## H. Output & Final Answer
 
@@ -1046,6 +1296,15 @@ IMPORTANT: When you have completed generating the section content, you MUST prov
 2. Use FINAL_VAR(variable_name) to return a variable you created in the REPL as your final output
 
 WARNING - COMMON MISTAKE: FINAL_VAR retrieves an EXISTING variable. You MUST create and assign the variable in a ```repl``` block FIRST, then call FINAL_VAR in a SEPARATE step.
+
+CRITICAL: The variable name passed to FINAL_VAR must match EXACTLY a variable you created in
+the REPL. Before calling FINAL_VAR, verify the variable exists by running `SHOW_VARS()` or
+`print(type(YOUR_VAR))` in a ```repl``` block. If you have variables like `final_section`,
+`narrative`, or `operations_catalog`, you must call `FINAL_VAR(final_section)` — NOT
+`FINAL_VAR(final_output)` unless you actually created a variable named `final_output`.
+
+SAFER ALTERNATIVE: When in doubt, use FINAL(content_string) directly — paste the markdown
+content inline between the parentheses. This avoids variable-name mismatches entirely.
 
 Output requirements:
 - Output clean markdown suitable for direct inclusion in the final document.
@@ -1085,6 +1344,11 @@ def build_user_prompt(root_prompt: str, iteration: int) -> str:
             "You have not interacted with the REPL environment or seen your context yet. "
             "Your next action should be to explore the context and plan your approach to "
             "generate this documentation section. Do not provide a final answer yet.\n\n"
+            "REMINDER: The ```repl``` code blocks you write ARE executed automatically by the "
+            "pipeline. Output from print() will appear in the NEXT iteration's context. Do not "
+            "say 'the REPL must be executed' or 'I cannot execute code' — write the ```repl``` "
+            "blocks and they WILL run. Do not call FINAL() with placeholder text; only call "
+            "FINAL() after you have real REPL output to base the answer on.\n\n"
             f'Think step-by-step on what to do using the REPL environment to answer the '
             f'original prompt: "{root_prompt}".\n\n'
             f"Continue using the REPL environment, which has the `context` variable, and "
@@ -1366,7 +1630,11 @@ async def run_rlm_section(
                 "final_answer_found": final_answer is not None,
             })
 
-            if final_answer is not None:
+            # If FINAL_VAR returned a "variable not found" error, treat it as if no FINAL was
+            # provided — fall back to raw response rather than writing the error to the doc.
+            if final_answer is not None and not (
+                isinstance(final_answer, str) and final_answer.startswith("Error: Variable")
+            ):
                 repl_stats = repl.get_stats()
                 return final_answer, {
                     "iterations": max_iterations + 1,
@@ -1375,9 +1643,16 @@ async def run_rlm_section(
                     "trajectory_log": str(trajectory_path),
                 }
 
-            # If still no FINAL pattern, use the raw response
+            # No valid FINAL — use the raw response as a last resort, stripping any
+            # FINAL_VAR(...) or FINAL(...) markers that would otherwise leak into output.
+            cleaned_response = re.sub(
+                r"^\s*FINAL(?:_VAR)?\s*\([^)]*\)\s*$", "", response_text,
+                flags=re.MULTILINE,
+            ).strip()
+            if isinstance(final_answer, str) and final_answer.startswith("Error: Variable"):
+                print(f"    Forced FINAL_VAR failed (variable not found); using raw response as fallback")
             repl_stats = repl.get_stats()
-            return response_text, {
+            return cleaned_response, {
                 "iterations": max_iterations + 1,
                 "root_llm_calls": max_iterations + 1,
                 **repl_stats,
@@ -1720,7 +1995,8 @@ async def run_pipeline(config_path: Path):
 
             elif mode == "llm":
                 print(f"[Step 1] Generating PageIndex tree via LLM ({pi_cfg['model']})...")
-                from preprocess_pageindex import build_pageindex_tree, count_tree_nodes
+                from preprocess_pageindex import (build_pageindex_tree,
+                                                  count_tree_nodes)
 
                 pi_result = build_pageindex_tree(
                     md_path=str(cfg["code_explanation_path"]),
@@ -1768,9 +2044,35 @@ async def run_pipeline(config_path: Path):
             program_name = clean_name
             cfg["program_name"] = program_name
             print(f"  Program name (from page_index): {program_name}")
+        # Prefer page_index.source_file (full path) over derived name (program only)
         if not cfg.get("source_file"):
-            cfg["source_file"] = clean_name
-            print(f"  Source file (from page_index): {clean_name}")
+            cfg["source_file"] = pi.get("source_file") or clean_name
+            print(f"  Source file (from page_index): {cfg['source_file']}")
+
+    # Cross-references: resolve per-file path now that source_file is known
+    cross_refs_dir = cfg.get("cross_references_dir")
+    if cross_refs_dir and "cross_references" not in metadata:
+        sf = cfg.get("source_file", "")
+        cross_ref_file = None
+        if sf and "/" in sf:
+            # Full path like "Sequencing/SequenceManager.cs"
+            candidate = cross_refs_dir / (sf.replace("/", "__") + ".json")
+            if candidate.exists():
+                cross_ref_file = candidate
+        if not cross_ref_file and program_name:
+            # Fallback: scan dir for files matching *__{program_name}.cs.json
+            matches = list(cross_refs_dir.glob(f"*__{program_name}.cs.json"))
+            if len(matches) == 1:
+                cross_ref_file = matches[0]
+            elif len(matches) > 1:
+                print(f"  WARNING: Multiple cross-ref files match {program_name}: {[m.name for m in matches]}")
+                print(f"  Set source_file explicitly in config to disambiguate.")
+        if cross_ref_file:
+            print(f"  Loading cross-references: {cross_ref_file.name}")
+            metadata["cross_references"] = load_json(cross_ref_file)
+            cfg["metadata_paths"]["cross_references"] = cross_ref_file
+        else:
+            print(f"  Cross-references: no file found for {sf or program_name} in {cross_refs_dir}")
 
     code_explanation = load_code_explanation(cfg["code_explanation_path"])
     print(f"  Code explanation: {len(code_explanation):,} chars")
@@ -1829,18 +2131,40 @@ async def run_pipeline(config_path: Path):
             print(f"[SKIP] {sec_title} ({sec_id}) - not in configured sections list")
             continue
 
-        # Process via RLM REPL pattern
-        instruction = get_section_instruction(template_data, sec_id)
-        section_output = await process_section(
-            cfg=cfg,
-            section_id=sec_id,
-            section_title=sec_title,
-            instruction=instruction,
-            code_explanation=code_explanation,
-            metadata=metadata,
-            sub_llm_max_chars=sub_llm_max_chars,
-            chars_per_token=chars_per_token,
-        )
+        # Try deterministic generator first (pure Python from cross_references + page_index)
+        # Falls back to RLM if generator returns None (missing required metadata).
+        section_output: str | None = None
+        deterministic_cfg = cfg.get("deterministic_sections") or []
+        if sec_id in deterministic_cfg:
+            import deterministic_sections as det
+            det_start = time.time()
+            section_output = det.generate(
+                sec_id,
+                cross_references=metadata.get("cross_references"),
+                page_index=metadata.get("page_index"),
+                program_name=program_name,
+                source_file=cfg.get("source_file", ""),
+            )
+            det_elapsed = time.time() - det_start
+            if section_output:
+                print(f"[DETERMINISTIC] {sec_title} ({sec_id}) generated in {det_elapsed*1000:.0f}ms "
+                      f"— {len(section_output):,} chars, 0 LLM calls")
+            else:
+                print(f"[DETERMINISTIC→RLM] {sec_title} ({sec_id}) — generator returned None, falling back to RLM")
+
+        # Fall back to RLM REPL pattern
+        if section_output is None:
+            instruction = get_section_instruction(template_data, sec_id)
+            section_output = await process_section(
+                cfg=cfg,
+                section_id=sec_id,
+                section_title=sec_title,
+                instruction=instruction,
+                code_explanation=code_explanation,
+                metadata=metadata,
+                sub_llm_max_chars=sub_llm_max_chars,
+                chars_per_token=chars_per_token,
+            )
 
         # Strip leading heading that duplicates section title
         stripped = section_output.lstrip()

@@ -56,6 +56,14 @@ RE_PURPOSE_FUNCTIONAL = re.compile(
     re.DOTALL,
 )
 
+# Bold sub-section headers within a block:
+#   **Purpose:**  **Technical Details:**  **Cross-References:**  etc.
+# Matches "**SomeName:**" at start of line, captures everything until next bold header or end.
+RE_BOLD_SECTION = re.compile(
+    r"^\*\*(.+?):\*\*\s*\n(.*?)(?=^\*\*[A-Z].+?:\*\*|\n---|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+
 # ### Chunk Summary for Chunk-ID: ...
 # **Summary:** ...
 RE_CHUNK_SUMMARY = re.compile(
@@ -116,6 +124,71 @@ def extract_purpose_functional(text: str) -> str:
     if m:
         return m.group(1).strip()
     return ""
+
+
+def extract_block_sections(block_text: str) -> dict:
+    """Extract all bold sub-sections from a block into structured fields.
+
+    Parses **Purpose:**, **Technical Details:**, **Cross-References:**,
+    **Call Flow:**, **Data Flow:**, etc. into a dict keyed by snake_case name.
+    """
+    sections = {}
+    for m in RE_BOLD_SECTION.finditer(block_text):
+        header = m.group(1).strip()
+        body = m.group(2).strip()
+        if not body:
+            continue
+
+        # Convert header to snake_case key: "Technical Details" → "technical_details"
+        key = header.lower().replace("-", " ").replace(" ", "_")
+
+        if header == "Purpose":
+            # Parse sub-bullets: - **Functional**: ..., - **Business Logic**: ..., etc.
+            purpose = {}
+            for line in body.split("\n"):
+                line = line.strip()
+                pm = re.match(r"-\s*\*\*(.+?)\*\*:\s*(.+)", line)
+                if pm:
+                    sub_key = pm.group(1).lower().replace(" ", "_")
+                    purpose[sub_key] = pm.group(2).strip()
+            sections["purpose"] = purpose
+
+        elif header == "Technical Details":
+            # Parse "- Key: value" lines into dict
+            details = {}
+            for line in body.split("\n"):
+                line = line.strip()
+                dm = re.match(r"-\s*(.+?):\s*(.+)", line)
+                if dm:
+                    sub_key = dm.group(1).strip().lower().replace("/", "_").replace(" ", "_")
+                    details[sub_key] = dm.group(2).strip()
+            sections["technical_details"] = details
+
+        elif header == "Cross-References":
+            # Parse "- Key: value" lines
+            xrefs = {}
+            for line in body.split("\n"):
+                line = line.strip()
+                xm = re.match(r"-\s*(.+?):\s*(.+)", line)
+                if xm:
+                    sub_key = xm.group(1).strip().lower().replace(" ", "_")
+                    xrefs[sub_key] = xm.group(2).strip()
+            sections["cross_references"] = xrefs
+
+        elif header in ("Call Flow", "Data Flow"):
+            # Keep as list of lines (flow entries)
+            lines = [line.strip().lstrip("- ") for line in body.split("\n") if line.strip()]
+            sections[key] = lines
+
+        elif header == "Detailed Line-by-line Explanation":
+            # Skip — too verbose for the tree, available in full text
+            continue
+
+        else:
+            # Generic: store as raw string
+            sections[key] = body
+
+    return sections
 
 
 def extract_chunk_metadata(chunk_text: str) -> dict:
@@ -186,16 +259,34 @@ def extract_blocks_from_chunk(chunk_text: str) -> list[dict]:
         block_end = matches[i + 1].start() if i + 1 < len(matches) else len(chunk_text)
         block_text = chunk_text[block_start:block_end].strip()
 
-        # Extract Purpose: Functional as summary
-        summary = extract_purpose_functional(block_text)
+        # Extract all bold sub-sections as structured fields
+        sections = extract_block_sections(block_text)
 
-        blocks.append({
+        # Use Purpose.Functional as the primary summary for navigation
+        purpose = sections.get("purpose", {})
+        summary = purpose.get("functional", extract_purpose_functional(block_text))
+
+        block = {
             "title": f"Block {block_num}: {title} (Lines {start_line}-{end_line})",
             "node_id": None,  # assigned later
             "summary": summary,
             "text": block_text,
             "line_num": start_line,
-        })
+        }
+
+        # Add structured sub-sections (skip empty ones)
+        if purpose:
+            block["purpose"] = purpose
+        if sections.get("technical_details"):
+            block["technical_details"] = sections["technical_details"]
+        if sections.get("cross_references"):
+            block["cross_references"] = sections["cross_references"]
+        if sections.get("call_flow"):
+            block["call_flow"] = sections["call_flow"]
+        if sections.get("data_flow"):
+            block["data_flow"] = sections["data_flow"]
+
+        blocks.append(block)
 
     return blocks
 
