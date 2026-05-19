@@ -43,8 +43,8 @@ inputs:
 # Output
 # ---------------------------------------------------------------------------
 output:
-  directory: ./output-07-04-csharp
-  log_dir: ./logs-07-04-csharp
+  directory: ./output-28-04-planner-all
+  log_dir: ./logs-28-04-planner-all
 
 # ---------------------------------------------------------------------------
 # Step 1: PageIndex — build hierarchical tree from code_explanation
@@ -117,3 +117,39 @@ deterministic_sections:
   - code-references
   - technical-details
   # - data-flow-analysis  # requires page_index block data_flow fields
+
+# Optional λ-RLM-style combinator hints. Maps section_id -> plan name.
+# Recognised plans: "summarise" | "search" | "pairwise".
+# The pipeline appends a suggested combinator chain to the root prompt, nudging
+# the LLM to compose MAP/FILTER/REDUCE_CONCAT/CROSS instead of writing ad-hoc
+# loops. Sections not listed here run as before (free-form REPL).
+section_plans:
+  executive-summary: summarise
+  program-structure: summarise
+  business-logic: summarise
+  data-flow-analysis: summarise
+  error-handling: search
+  inter-program-communication: pairwise
+
+# λ-RLM-style planner-driven sections. Section IDs here bypass the REPL loop
+# entirely — Python builds the combinator chain and calls the LLM only at MAP
+# leaves + a synthesis step. The single chain in demo/rlm/planner.py handles
+# every entry uniformly; section-specific behavior comes from each section's
+# instruction + template (template.yaml) and an optional pairwise_sections
+# entry below.
+use_planner_for:
+  - error-handling
+  - executive-summary
+  - program-structure
+  - data-flow-analysis
+  - business-logic
+
+# Optional: sections that should iterate over CROSS-pairs of metadata items
+# instead of page_index blocks. Each entry maps section_id -> {a, b} where
+# `a` and `b` are dotted paths into the metadata dict. Empty for this
+# template — included as documentation for future templates with pairwise
+# sections (e.g., COBOL inter-program-communication).
+pairwise_sections: {}
+  # inter-program-communication:
+  #   a: cross_references.cross_file_outgoing
+  #   b: cross_references.cross_file_incoming

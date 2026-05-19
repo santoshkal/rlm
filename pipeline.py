@@ -244,6 +244,22 @@ def load_config(config_path: Path) -> dict:
     # back to RLM if the required metadata is missing.
     resolved["deterministic_sections"] = cfg.get("deterministic_sections", [])
 
+    # Optional λ-RLM-style hints: section_id -> plan name. Recognised plans:
+    # "summarise" | "search" | "pairwise". The pipeline injects a one-line nudge
+    # into the root prompt so the LLM starts with the right combinator chain.
+    resolved["section_plans"] = cfg.get("section_plans", {}) or {}
+
+    # Sections that should run via the λ-RLM-style planner (planner-driven,
+    # no REPL loop, no LLM-authored control flow). Section IDs listed here
+    # are dispatched to demo/rlm/planner.py:run_planner. Sections without
+    # a listed entry fall through to the REPL pipeline.
+    resolved["use_planner_for"] = cfg.get("use_planner_for") or []
+
+    # Optional per-section pairwise activation. Maps section_id -> {a, b}
+    # where each value is a dotted path into metadata. When present, the
+    # planner uses CROSS(a_list, b_list) as items instead of page_index blocks.
+    resolved["pairwise_sections"] = cfg.get("pairwise_sections") or {}
+
     return resolved
 
 
@@ -395,6 +411,13 @@ class PipelineREPL:
         self.globals["llm_query_batched"] = self._llm_query_batched
         self.globals["FINAL_VAR"] = self._final_var
         self.globals["SHOW_VARS"] = self._show_vars
+
+        # Inject pre-verified combinator library (λ-RLM style).
+        # MAP, FILTER, REDUCE_CONCAT, CROSS are deterministic, pre-tested
+        # functions the root LLM can compose instead of writing ad-hoc loops.
+        from rlm import register_in_repl
+
+        register_in_repl(self.globals)
 
     def add_context(self, data, var_name: str = "context"):
         """Store data directly in the REPL locals namespace."""
@@ -688,6 +711,47 @@ The REPL environment is initialized with:
 7. `llm_query_batched(prompts, model=None)` — concurrent sub-LLM queries. Much faster than sequential llm_query calls for independent queries. Returns results in the same order as input prompts.
 8. `SHOW_VARS()` — returns all variables you have created.
 9. `print()` — view output and continue reasoning.
+
+### A1. Pre-Verified Combinator Library (PREFER THESE OVER MANUAL LOOPS)
+
+Four trusted, deterministic functions are pre-loaded in your REPL. They are
+already tested and CANNOT raise unexpected errors when given the right input
+shapes. **Do NOT redefine them. Compose them.**
+
+- `MAP(fn, items)` → `[fn(x) for x in items]`. Use to fan a function (often
+  `llm_query`) across a list of blocks/chunks. For independent llm_query calls,
+  prefer `llm_query_batched` — `MAP(llm_query, ...)` is sequential.
+- `FILTER(predicate, items)` → keep `x` where `predicate(x)` is truthy. Use for
+  retrieval (Stage 1/2) and relevance gating.
+- `REDUCE_CONCAT(items, sep="\\n\\n")` → join a list of strings into one. Use as
+  the final aggregation before `FINAL(...)`.
+- `CROSS(a, b)` → all `(a_i, b_j)` pairs. Use for pairwise sections like
+  inter-program-communication.
+
+**Why use them:** the root LLM's job is to *compose* these, not to re-author
+loops every iteration. Combinator chains are shorter, more auditable, and
+keep iteration counts predictable.
+
+**Recommended chains by section type:**
+
+```repl
+# Summarise / Narrative (executive-summary, business-logic, program-structure)
+relevant = FILTER(lambda b: any(t in b.get('tags', []) for t in topic_terms), blocks)
+parts = llm_query_batched([f"Summarise: {b['text']}" for b in relevant])
+FINAL(REDUCE_CONCAT(parts))
+
+# Search / Targeted extraction (error-handling)
+hits = FILTER(lambda b: 'error' in (b.get('purpose') or '').lower(), blocks)
+findings = llm_query_batched([f"Extract error path: {b['text']}" for b in hits])
+FINAL(REDUCE_CONCAT(findings))
+
+# Pairwise (inter-program-communication)
+pairs = CROSS(callers, callees)
+edges = llm_query_batched([f"Describe relationship: {a} -> {b}" for a, b in pairs])
+FINAL(REDUCE_CONCAT(edges))
+```
+
+The combinators are AVAILABLE — write `print(MAP)` if you want to confirm.
 
 When you want to execute Python code, wrap it in triple backticks with 'repl' language identifier:
 ```repl
@@ -1739,6 +1803,15 @@ def get_section_instruction(template: dict, section_id: str) -> str:
     return f"Generate content for the '{section_id}' section."
 
 
+def get_section_template(template: dict, section_id: str) -> str:
+    """Return the per-section output template (the markdown shape with
+    placeholders) from template.yaml. Used by the planner's synthesis step."""
+    for section in template.get("sections", []):
+        if section.get("id") == section_id:
+            return section.get("template", "") or ""
+    return ""
+
+
 def _format_section_instruction(section: dict, depth: int = 0) -> str:
     parts = []
     prefix = "#" * (depth + 2)
@@ -1831,6 +1904,32 @@ async def process_section(
             f"and content. Use the context variable (detailed code explanation) and metadata "
             f"variable (structured analysis) as your information sources."
         )
+
+        # Optional λ-RLM plan hint — appended to the root prompt so the LLM
+        # starts from the right combinator chain. See PIPELINE_SYSTEM_PROMPT
+        # section A1 for the full library.
+        plan = (cfg.get("section_plans") or {}).get(section_id)
+        plan_hints = {
+            "summarise": (
+                "Suggested chain (summarise): "
+                "parts = llm_query_batched([f'Summarise: {b[\"text\"]}' for b in FILTER(..., blocks)]); "
+                "FINAL(REDUCE_CONCAT(parts))."
+            ),
+            "search": (
+                "Suggested chain (search): "
+                "hits = FILTER(predicate, blocks); "
+                "findings = llm_query_batched([f'Extract: {b[\"text\"]}' for b in hits]); "
+                "FINAL(REDUCE_CONCAT(findings))."
+            ),
+            "pairwise": (
+                "Suggested chain (pairwise): "
+                "pairs = CROSS(callers, callees); "
+                "edges = llm_query_batched([f'Relate {a} -> {b}' for a, b in pairs]); "
+                "FINAL(REDUCE_CONCAT(edges))."
+            ),
+        }
+        if plan in plan_hints:
+            root_prompt += "\n\n" + plan_hints[plan]
 
         result, stats = await run_rlm_section(
             repl=repl,
@@ -2151,6 +2250,50 @@ async def run_pipeline(config_path: Path):
                       f"— {len(section_output):,} chars, 0 LLM calls")
             else:
                 print(f"[DETERMINISTIC→RLM] {sec_title} ({sec_id}) — generator returned None, falling back to RLM")
+
+        # Try planner-driven path (λ-RLM style). The planner builds the
+        # combinator chain in Python and calls the LLM only at MAP leaves +
+        # an optional synthesis step. No REPL loop, no LLM-authored control
+        # flow. Falls back to RLM REPL if section_id not in use_planner_for.
+        use_planner_for = cfg.get("use_planner_for") or []
+        if section_output is None and sec_id in use_planner_for:
+            from rlm import run_planner
+
+            instruction = get_section_instruction(template_data, sec_id)
+            section_template = get_section_template(template_data, sec_id)
+            pairwise_cfg = (cfg.get("pairwise_sections") or {}).get(sec_id)
+
+            planner_start = time.time()
+            _llm_cfg = cfg["llm"]
+
+            async def _planner_llm(prompt: str) -> str:
+                text, _info = await call_claude(
+                    prompt,
+                    model=_llm_cfg.get("sub_model"),
+                    max_thinking_tokens=_llm_cfg.get("max_thinking_tokens", 0) or None,
+                    max_output_tokens=_llm_cfg.get("max_output_tokens"),
+                )
+                return text
+
+            section_output, planner_stats = await run_planner(
+                section_id=sec_id,
+                section_title=sec_title,
+                instruction=instruction,
+                template=section_template,
+                metadata=metadata,
+                llm_fn=_planner_llm,
+                program_name=program_name,
+                pairwise_cfg=pairwise_cfg,
+            )
+            planner_elapsed = time.time() - planner_start
+            cross_marker = " [CROSS]" if planner_stats.used_cross else ""
+            print(
+                f"[PLANNER]{cross_marker} {sec_title} ({sec_id}) generated in "
+                f"{planner_elapsed:.1f}s — {len(section_output):,} chars, "
+                f"{planner_stats.leaf_calls} leaf + "
+                f"{planner_stats.synthesis_calls} synthesis calls "
+                f"({planner_stats.items_after_filter}/{planner_stats.items_total} items)"
+            )
 
         # Fall back to RLM REPL pattern
         if section_output is None:
